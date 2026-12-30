@@ -1,0 +1,23 @@
+[package]
+name = "coffer-bitable"
+version = "0.1.0"
+edition = "2021"
+description = "Coffer bitable backend: axum router + rusqlite storage + live WebSocket events"
+license = "MIT"
+
+[lib]
+name = "coffer_bitable"
+path = "src/lib.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3"
