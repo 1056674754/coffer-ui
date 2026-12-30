@@ -43,6 +43,7 @@ struct Room {
 impl YjsCollabState {
     pub fn open(path: &str) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init(conn, None)
     }
 
@@ -58,6 +59,7 @@ impl YjsCollabState {
     }
 
     fn init(conn: Connection, token: Option<String>) -> rusqlite::Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS slides_yjs (
                  room_id TEXT PRIMARY KEY,

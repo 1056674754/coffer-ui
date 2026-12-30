@@ -38,6 +38,7 @@ pub struct SheetCollabState {
 impl SheetCollabState {
     pub fn open(path: &str) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init(conn, None)
     }
 
@@ -53,6 +54,7 @@ impl SheetCollabState {
     }
 
     fn init(conn: Connection, token: Option<String>) -> rusqlite::Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS sheet_changesets (
                  doc_id TEXT NOT NULL,
