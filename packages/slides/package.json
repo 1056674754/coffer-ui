@@ -1,0 +1,31 @@
+{
+  "name": "@coffer-ui/slides",
+  "version": "0.1.0",
+  "description": "Coffer UI slides: pptx viewer/editor wrapper with Yjs (y-websocket) collaboration and owner write-back.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./styles.css": "./src/styles.css"
+  },
+  "files": ["dist", "src/styles.css"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@coffer-ui/core": "workspace:*",
+    "pptx-react-viewer": "file:../../vendor/pptx-react-viewer-3.0.5-suis.7.tgz"
+  },
+  "peerDependencies": { "react": ">=18.3.1", "react-dom": ">=18.3.1" },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

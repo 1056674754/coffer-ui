@@ -1,0 +1,32 @@
+/* @coffer-ui/sheet — Univer stage shell */
+.cf-xlsx {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  background: var(--cf-bg, #0f1013);
+  color: var(--cf-text, #e8eaee);
+}
+.cf-xlsx__stage { position: relative; width: 100%; height: 100%; min-height: inherit; }
+.cf-xlsx__canvas { width: 100%; height: 100%; min-height: inherit; }
+.cf-xlsx__overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.cf-xlsx__hint { margin: 0; font-size: 13px; color: var(--cf-text-dim, #949aa6); }
+.cf-xlsx__hint--error { color: var(--cf-danger, #e5484d); }
+.cf-xlsx__save-note {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 45%);
+  font-size: 11px;
+  color: var(--cf-text-dim, #949aa6);
+}
