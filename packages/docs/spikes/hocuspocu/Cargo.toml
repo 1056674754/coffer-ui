@@ -1,0 +1,10 @@
+[package]
+name = "coffer-spike-hocuspocu"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hocuspocu-rs = "4.1"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+rusqlite = { version = "0.37", features = ["bundled"] }

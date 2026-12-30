@@ -6,3 +6,6 @@ coverage/
 *.log
 .env
 .env.*
+
+# Rust build output (spikes / future crates)
+target/
