@@ -1,0 +1,29 @@
+Coffer UI — third-party notices
+=================================
+
+Coffer UI packages build on the following open-source projects. This file
+records their licenses so redistributed builds keep the required attributions.
+
+MIT
+  - Plate.js / platejs, @platejs/*                     https://platejs.org
+  - Yjs, y-protocols, y-websocket, y-webrtc            https://github.com/yjs/yjs
+  - Hocuspocus (@hocuspocus/provider, @hocuspocus/server)
+                                                        https://github.com/ueberdosis/hocuspocus
+  - glide-data-grid (@glideapps/glide-data-grid)       https://github.com/glideapps/glide-data-grid
+  - React, React DOM                                    https://react.dev
+  - react-dnd / react-dnd-html5-backend                https://react-dnd.github.io/react-dnd
+
+Apache-2.0
+  - Univer (open-source core packages, e.g. @univerjs/presets,
+    @univerjs/preset-sheets-core, @univerjs/protocol)  https://github.com/dream-num/univer
+    Note: Univer Pro (collaboration, import/export, …) is a separate
+    commercial product and is NOT included.
+  - SheetJS Community Edition (xlsx)                   https://sheetjs.com
+    Note: the legacy npm build 0.18.5 has known vulnerabilities; use a
+    current official SheetJS distribution.
+  - pptx-viewer (packages/react = pptx-react-viewer fork, 3.0.5-suis.*)
+                                                        https://github.com/ChristopherVR/pptx-viewer
+    Modifications are documented in the fork's PATCHES.md (upstream repo).
+    Redistributions must keep the upstream LICENSE / NOTICE and state changes.
+
+All other code in this repository is licensed under MIT (see LICENSE).

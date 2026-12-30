@@ -1,0 +1,94 @@
+/*
+ * Coffer UI design tokens.
+ *
+ * Values mirror the Coffer main shell (server/web/app.css :root) so embedded
+ * views blend into the desktop shell without touching its global CSS.
+ * Always consume these through var(--cf-*) inside `.cf-ui` scopes.
+ */
+:root,
+.cf-ui {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --cf-bg: #0f1013;
+  --cf-bg-2: #131418;
+  --cf-bg-3: #17181d;
+  --cf-surface-hover: rgba(255, 255, 255, 0.04);
+  --cf-surface-active: rgba(255, 255, 255, 0.08);
+
+  /* Lines */
+  --cf-line: rgba(255, 255, 255, 0.07);
+  --cf-line-2: rgba(255, 255, 255, 0.11);
+
+  /* Text */
+  --cf-text: #e8eaee;
+  --cf-text-dim: #949aa6;
+  --cf-text-faint: #6d7280;
+
+  /* Accent (Feishu-style blue) */
+  --cf-accent: #4d80ff;
+  --cf-accent-2: #6b97ff;
+  --cf-accent-soft: rgba(77, 128, 255, 0.16);
+  --cf-on-accent: #ffffff;
+  --cf-ai: #9a6ff0;
+  --cf-danger: #e5484d;
+
+  /* Radius */
+  --cf-r-sm: 6px;
+  --cf-r-md: 10px;
+  --cf-r-lg: 14px;
+  --cf-r-xl: 18px;
+
+  /* Typography */
+  --cf-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Segoe UI", "Microsoft YaHei", sans-serif;
+  --cf-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas,
+    monospace;
+  --cf-text-xs: 11px;
+  --cf-text-sm: 12px;
+  --cf-text-md: 13px;
+  --cf-text-lg: 15px;
+  --cf-text-xl: 20px;
+
+  /* Focus ring & elevation */
+  --cf-ring: 0 0 0 3px rgba(77, 128, 255, 0.2);
+  --cf-shadow-1: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --cf-shadow-2: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+
+.cf-ui {
+  font-family: var(--cf-font-sans);
+  font-size: var(--cf-text-md);
+  line-height: 1.5;
+  color: var(--cf-text);
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+
+.cf-ui *,
+.cf-ui *::before,
+.cf-ui *::after {
+  box-sizing: border-box;
+}
+
+.cf-ui ::selection {
+  background: rgba(77, 128, 255, 0.25);
+}
+
+.cf-ui ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.cf-ui ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.09);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+
+.cf-ui ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
