@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { toggleList } from "@platejs/list";
 import { KEYS } from "platejs";
-import { useEditorRef } from "platejs/react";
+import { useEditorReadOnly, useEditorRef } from "platejs/react";
 
 import { DOCS_LINK_CARD_TYPE } from "./DocsLinkCard";
 import { DOCS_BITABLE_EMBED_TYPE, DOCS_SHEET_EMBED_TYPE, DOCS_SLIDES_EMBED_TYPE } from "./embedTypes";
@@ -16,10 +16,12 @@ type SlashItem = {
   readonly hint: string;
   readonly keywords: string;
   readonly apply: (editor: any, path: number[]) => void;
+  /** 即将支持：置灰展示、不可选中（对齐飞书「/」菜单全貌） */
+  readonly disabled?: boolean;
 };
 
 /** 空段落里输入 "/" 唤起的插入菜单(飞书/Notion 习惯);也是后续嵌入块(文件卡/多维表格/Excel)的插入入口 */
-const SLASH_ITEMS: readonly SlashItem[] = [
+export const SLASH_ITEMS: readonly SlashItem[] = [
   {
     id: "h1",
     label: "标题 1",
@@ -168,6 +170,57 @@ const SLASH_ITEMS: readonly SlashItem[] = [
   },
 ];
 
+/**
+ * 即将支持（对标飞书「/」菜单全貌）：先在菜单露面、置灰不可点、搜索可命中；
+ * 实现一块就从这里挪进 SLASH_ITEMS 并接上 apply。与 SLASH_ITEMS 合计 57 项。
+ */
+export const UPCOMING_ITEMS: readonly SlashItem[] = [
+  { id: "x-video", label: "视频", glyph: "VID", hint: "", keywords: "video 视频", apply: () => undefined, disabled: true },
+  { id: "x-table", label: "表格", glyph: "TBL", hint: "", keywords: "table 表格", apply: () => undefined, disabled: true },
+  { id: "x-columns", label: "分栏", glyph: "COLS", hint: "", keywords: "columns 分栏 布局", apply: () => undefined, disabled: true },
+  { id: "x-callout", label: "高亮块", glyph: "CALL", hint: "", keywords: "callout 高亮块 提示框", apply: () => undefined, disabled: true },
+  { id: "x-sync", label: "同步块", glyph: "SYNC", hint: "", keywords: "sync 同步块", apply: () => undefined, disabled: true },
+  { id: "x-template", label: "模板", glyph: "TMPL", hint: "", keywords: "template 模板", apply: () => undefined, disabled: true },
+  { id: "x-subdoc", label: "子文档", glyph: "SUBD", hint: "", keywords: "subdoc 子文档 嵌套", apply: () => undefined, disabled: true },
+  { id: "x-btn-link", label: "打开超链接", glyph: "BTN", hint: "", keywords: "button 超链接 打开按钮", apply: () => undefined, disabled: true },
+  { id: "x-btn-copy", label: "创建副本", glyph: "BTN", hint: "", keywords: "button 副本按钮 复制按钮", apply: () => undefined, disabled: true },
+  { id: "x-btn-watch", label: "关注文档更新", glyph: "BTN", hint: "", keywords: "button 关注按钮 订阅", apply: () => undefined, disabled: true },
+  { id: "x-view-kanban", label: "看板", glyph: "BIT", hint: "", keywords: "kanban 看板 视图", apply: () => undefined, disabled: true },
+  { id: "x-view-gantt", label: "甘特图", glyph: "BIT", hint: "", keywords: "gantt 甘特图 视图", apply: () => undefined, disabled: true },
+  { id: "x-view-gallery", label: "画册", glyph: "BIT", hint: "", keywords: "gallery 画册 视图", apply: () => undefined, disabled: true },
+  { id: "x-view-link", label: "关联已有多维表格", glyph: "BIT", hint: "", keywords: "关联 多维表格 链接视图", apply: () => undefined, disabled: true },
+  { id: "x-board", label: "画板", glyph: "BRSH", hint: "", keywords: "board 画板 绘画", apply: () => undefined, disabled: true },
+  { id: "x-mindmap", label: "思维导图", glyph: "MIND", hint: "", keywords: "mindmap 思维导图 思维笔记", apply: () => undefined, disabled: true },
+  { id: "x-flow", label: "流程图", glyph: "FLOW", hint: "", keywords: "flow 流程图 flowchart", apply: () => undefined, disabled: true },
+  { id: "x-uml", label: "UML 图", glyph: "UML", hint: "", keywords: "uml uml图", apply: () => undefined, disabled: true },
+  { id: "x-people", label: "人员", glyph: "PPL", hint: "", keywords: "people 人员 at 成员", apply: () => undefined, disabled: true },
+  { id: "x-group-card", label: "群名片", glyph: "GRP", hint: "", keywords: "group 群名片 群聊", apply: () => undefined, disabled: true },
+  { id: "x-cloud-doc", label: "云文档", glyph: "DOC", hint: "", keywords: "clouddoc 云文档", apply: () => undefined, disabled: true },
+  { id: "x-task-list", label: "任务清单", glyph: "TASK", hint: "", keywords: "task 任务清单", apply: () => undefined, disabled: true },
+  { id: "x-poll", label: "投票", glyph: "POLL", hint: "", keywords: "poll 投票", apply: () => undefined, disabled: true },
+  { id: "x-date", label: "日期提醒", glyph: "DATE", hint: "", keywords: "date 日期 提醒", apply: () => undefined, disabled: true },
+  { id: "x-form-collect", label: "信息收集", glyph: "SRVY", hint: "", keywords: "信息收集 表单 收集", apply: () => undefined, disabled: true },
+  { id: "x-schedule", label: "日程", glyph: "CAL", hint: "", keywords: "schedule 日程 日历", apply: () => undefined, disabled: true },
+  { id: "x-meeting", label: "会议议程", glyph: "MEET", hint: "", keywords: "meeting 会议 议程", apply: () => undefined, disabled: true },
+  { id: "x-subpages", label: "子页面列表", glyph: "SUBP", hint: "", keywords: "子页面 列表", apply: () => undefined, disabled: true },
+  { id: "x-wiki-feed", label: "知识库动态", glyph: "FEED", hint: "", keywords: "知识库 动态", apply: () => undefined, disabled: true },
+  { id: "x-jira", label: "Jira", glyph: "JIRA", hint: "", keywords: "jira 项目", apply: () => undefined, disabled: true },
+  { id: "x-view-table", label: "视图表格", glyph: "VWTB", hint: "", keywords: "视图表格 项目", apply: () => undefined, disabled: true },
+  { id: "x-detail-card", label: "详情卡片", glyph: "CARD", hint: "", keywords: "详情卡片 项目", apply: () => undefined, disabled: true },
+  { id: "x-web-card", label: "网页卡片", glyph: "WEB", hint: "", keywords: "网页 卡片 链接预览", apply: () => undefined, disabled: true },
+  { id: "x-wechat-article", label: "订阅号文章", glyph: "WCHA", hint: "", keywords: "订阅号 公众号 文章", apply: () => undefined, disabled: true },
+  { id: "x-countdown", label: "倒计时", glyph: "CDWN", hint: "", keywords: "倒计时 countdown", apply: () => undefined, disabled: true },
+  { id: "x-html", label: "HTML 块", glyph: "HTML", hint: "", keywords: "html 代码块", apply: () => undefined, disabled: true },
+  { id: "x-toc", label: "目录导航", glyph: "TOC", hint: "", keywords: "目录 导航 大纲", apply: () => undefined, disabled: true },
+  { id: "x-timeline", label: "时间轴", glyph: "TIME", hint: "", keywords: "时间轴 timeline", apply: () => undefined, disabled: true },
+  { id: "x-text-draw", label: "文本绘图", glyph: "TXTD", hint: "", keywords: "文本绘图 diagram", apply: () => undefined, disabled: true },
+  { id: "x-widgets", label: "更多小组件", glyph: "WGT", hint: "", keywords: "小组件 widget", apply: () => undefined, disabled: true },
+  { id: "x-emb-douyin", label: "抖音", glyph: "DY", hint: "", keywords: "抖音 douyin 视频", apply: () => undefined, disabled: true },
+  { id: "x-emb-bilibili", label: "哔哩哔哩", glyph: "BILI", hint: "", keywords: "哔哩哔哩 bilibili B站", apply: () => undefined, disabled: true },
+  { id: "x-emb-youku", label: "优酷", glyph: "YKU", hint: "", keywords: "优酷 youku 视频", apply: () => undefined, disabled: true },
+  { id: "x-emb-iqiyi", label: "爱奇艺", glyph: "IQY", hint: "", keywords: "爱奇艺 iqiyi 视频", apply: () => undefined, disabled: true },
+];
+
 type CaretRect = { readonly left: number; readonly top: number };
 
 /** 允许唤起斜杠菜单的空块:段落/标题族/引用(列表项带序号列,不在此列) */
@@ -199,6 +252,7 @@ function caretRect(): CaretRect | null {
 
 export function DocsSlashMenu() {
   const editor = useEditorRef() as any;
+  const readOnly = useEditorReadOnly();
   const [openState, setOpenState] = useState<{ query: string; rect: CaretRect } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const slashPathRef = useRef<number[] | null>(null);
@@ -231,6 +285,7 @@ export function DocsSlashMenu() {
 
   const selectItem = useCallback(
     (item: SlashItem) => {
+      if (item.disabled || editor.dom.readOnly) { close(); return; }
       const path = slashPathRef.current;
       close();
       if (!path) return;
@@ -251,6 +306,7 @@ export function DocsSlashMenu() {
     const isKeyInEditable = (event: KeyboardEvent) =>
       event.target instanceof Node && editable()?.contains(event.target) === true;
 
+    if (readOnly) { close(); return; }
     const onKeyDown = (event: KeyboardEvent) => {
       if (openState) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -267,7 +323,7 @@ export function DocsSlashMenu() {
           event.stopPropagation();
           const items = filteredItems(openState.query);
           const item = items[activeIndex] ?? items[0];
-          if (item) selectItem(item);
+          if (item && !item.disabled) selectItem(item);
           return;
         }
         if (event.key === "Escape") {
@@ -312,16 +368,17 @@ export function DocsSlashMenu() {
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("selectionchange", refresh);
     };
-  }, [activeIndex, close, editor, openState, refresh, selectItem]);
+  }, [activeIndex, close, editor, openState, readOnly, refresh, selectItem]);
 
-  if (!openState) return null;
+  if (!openState || readOnly) return null;
   const items = filteredItems(openState.query);
   const active = items[activeIndex] ?? items[0];
-  const flipUp = openState.rect.top + 300 > window.innerHeight;
+  const rect = openState.rect;
+  const flipUp = rect.top + 300 > window.innerHeight;
   const style: React.CSSProperties = {
-    left: openState.rect.left,
-    top: flipUp ? undefined : openState.rect.top + 8,
-    bottom: flipUp ? window.innerHeight - openState.rect.top + 24 : undefined,
+    left: rect.left,
+    top: flipUp ? undefined : rect.top + 8,
+    bottom: flipUp ? window.innerHeight - rect.top + 24 : undefined,
   };
 
   return (
@@ -329,28 +386,40 @@ export function DocsSlashMenu() {
       {items.length === 0 ? (
         <div className="docs-slash-menu__empty">没有匹配的块</div>
       ) : (
-        items.map((item, index) => (
-          <button
-            aria-label={`插入${item.label}`}
-            className={`docs-slash-menu__item${item.id === active?.id ? " is-active" : ""}`}
-            key={item.id}
-            onClick={() => selectItem(item)}
-            onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setActiveIndex(index)}
-            type="button"
-          >
-            <span className="docs-slash-menu__glyph">{item.glyph}</span>
-            <span className="docs-slash-menu__label">{item.label}</span>
-            <span className="docs-slash-menu__hint">{item.hint}</span>
-          </button>
-        ))
+        items.map((item, index) => {
+          const previous = index > 0 ? items[index - 1] : undefined;
+          const showGroupHeader = item.disabled && !previous?.disabled;
+          return (
+            <React.Fragment key={item.id}>
+              {showGroupHeader ? <p className="docs-slash-menu__group">即将支持</p> : null}
+              <button
+                aria-disabled={item.disabled || undefined}
+                aria-label={item.disabled ? `${item.label}(即将支持)` : `插入${item.label}`}
+                className={`docs-slash-menu__item${item.id === active?.id && !item.disabled ? " is-active" : ""}${item.disabled ? " docs-slash-menu__item--disabled" : ""}`}
+                onClick={() => {
+                  if (!item.disabled) selectItem(item);
+                }}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => {
+                  if (!item.disabled) setActiveIndex(index);
+                }}
+                type="button"
+              >
+                <span className="docs-slash-menu__glyph">{item.glyph}</span>
+                <span className="docs-slash-menu__label">{item.label}</span>
+                <span className="docs-slash-menu__hint">{item.disabled ? "即将支持" : item.hint}</span>
+              </button>
+            </React.Fragment>
+          );
+        })
       )}
     </div>
   );
 }
 
-function filteredItems(query: string): SlashItem[] {
+export function filteredItems(query: string): SlashItem[] {
+  const all = [...SLASH_ITEMS, ...UPCOMING_ITEMS];
   const q = query.trim().toLowerCase();
-  if (!q) return [...SLASH_ITEMS];
-  return SLASH_ITEMS.filter((item) => item.keywords.toLowerCase().includes(q) || item.label.includes(q));
+  if (!q) return all;
+  return all.filter((item) => item.keywords.toLowerCase().includes(q) || item.label.includes(q));
 }

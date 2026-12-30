@@ -1870,3 +1870,66 @@ body.dragging .docs-plate-content iframe {
   white-space: nowrap;
 }
 
+
+
+/* DocsWorkspace navigator item internals & upcoming slash items */
+.docs-list-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0 var(--docs-space-2) 0 0;
+}
+.docs-list-item__open {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--docs-radius-md);
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  font-size: inherit;
+  gap: var(--docs-space-3);
+  grid-template-columns: var(--docs-list-icon-column) minmax(0, 1fr);
+  min-height: var(--docs-control-narrow);
+  min-width: 0;
+  padding: 0 var(--docs-space-3) 0 var(--docs-space-4);
+  text-align: left;
+  width: 100%;
+}
+.docs-list-item__open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-list-item__delete {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--docs-radius-sm);
+  color: var(--docs-faint);
+  cursor: pointer;
+  display: inline-flex;
+  height: var(--docs-control-compact);
+  justify-content: center;
+  opacity: 0.65;
+  padding: 0;
+  width: var(--docs-control-compact);
+}
+.docs-list-item__delete:hover,
+.docs-list-item__delete:focus-visible {
+  background: var(--docs-panel);
+  color: var(--docs-danger);
+  opacity: 1;
+}
+.docs-slash-menu__group {
+  color: var(--docs-faint);
+  font-size: var(--docs-type-label);
+  letter-spacing: 0.04em;
+  margin: var(--docs-space-3) 0 var(--docs-space-1);
+  padding: 0 var(--docs-space-4);
+}
+.docs-slash-menu__item--disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+.docs-slash-menu__item--disabled:hover {
+  background: transparent;
+}

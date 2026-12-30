@@ -11,7 +11,9 @@ export type { DocsRemoteCollaboration, DocsSyncState } from "./editor/DocsPlateE
 export { DocsOutline } from "./editor/DocsOutline";
 export type { DocsOutlineProps } from "./editor/DocsOutline";
 
-export { DocsSlashMenu } from "./editor/DocsSlashMenu";
+export { DocsSlashMenu, SLASH_ITEMS, UPCOMING_ITEMS, filteredItems } from "./editor/DocsSlashMenu";
+export { DocsWorkspace } from "./editor/DocsWorkspaceShell";
+export type { DocsWorkspaceProps } from "./editor/DocsWorkspaceShell";
 export { DocsLinkCard, DOCS_LINK_CARD_TYPE, describeUrl, FileTypeIcon } from "./editor/DocsLinkCard";
 export { DocsEmbedPlaceholder } from "./editor/DocsEmbedPlaceholder";
 export {

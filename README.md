@@ -9,7 +9,7 @@ Every package talks to its host through adapter contracts in `@coffer-ui/core`; 
 | Package / crate | Status | What it is |
 | --- | --- | --- |
 | `@coffer-ui/core` | ✅ P0 | design tokens (`--cf-*`) + host adapter contracts |
-| `@coffer-ui/docs` | ✅ P1/P1b | Plate 53 doc editor + Yjs providers (Hocuspocus WS / BroadcastChannel / IndexedDB), slash menu, block handle, link cards |
+| `@coffer-ui/docs` | ✅ P1/P1b | Plate 53 doc editor + Yjs providers (Hocuspocus WS / BroadcastChannel / IndexedDB), 57-item slash menu (13 live + 44 upcoming), `DocsWorkspace` wrapper, block handle, link cards |
 | `@coffer-ui/slides` | ✅ P2 | pptx viewer/editor wrapper (vendored `pptx-react-viewer` fork), built-in Yjs collab + owner write-back |
 | `@coffer-ui/sheet` | ✅ P3 | Univer spreadsheet (`<XlsxEditor>`) + `SheetCollabClient` changeset rooms |
 | `@coffer-ui/create` | ✅ P4 | Feishu-style 「+ 新建」 menu, inline rename, template scaffolding |
