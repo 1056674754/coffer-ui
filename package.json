@@ -2,7 +2,7 @@
   "name": "coffer-ui",
   "version": "0.0.0",
   "private": true,
-  "description": "Coffer UI \u2014 reusable UI packages and adapters for Coffer (docs \u00b7 sheet \u00b7 slides \u00b7 create \u00b7 bitable).",
+  "description": "Coffer UI — reusable UI packages and adapters for Coffer (docs · sheet · slides · create · bitable).",
   "license": "MIT",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
@@ -11,7 +11,9 @@
     "typecheck": "pnpm -r --if-present typecheck"
   },
   "devDependencies": {
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "y-websocket": "3.1.0",
+    "yjs": "13.6.33"
   },
   "pnpm": {
     "ignoredBuiltDependencies": [

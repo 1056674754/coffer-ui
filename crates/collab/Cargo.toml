@@ -1,0 +1,25 @@
+[package]
+name = "coffer-collab"
+version = "0.1.0"
+edition = "2021"
+description = "Coffer collab servers: docs (Hocuspocus-compatible), slides (y-websocket via yrs-axum), sheet (changeset rooms)"
+license = "MIT"
+
+[lib]
+name = "coffer_collab"
+path = "src/lib.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+yrs = "0.18.2"
+yrs-axum = "0.8.2"
+hocuspocu-rs = "4.1"
+async-trait = "0.1"
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"
