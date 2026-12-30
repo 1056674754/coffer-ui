@@ -9,7 +9,7 @@ Every package talks to its host through adapter contracts in `@coffer-ui/core`; 
 | Package | Status | What it is |
 | --- | --- | --- |
 | `@coffer-ui/core` | ✅ scaffolded (P0) | design tokens (`--cf-*`) + host adapter contracts |
-| `@coffer-ui/docs` | ⏳ P1 | Plate 53 doc editor + docs workspace (kbdocs), Yjs collaboration |
+| `@coffer-ui/docs` | 🟡 P1 in progress | Plate 53 doc editor + providers extracted (eduhub-decoupled); host wiring, embed renderers, CSS trim, demo pending |
 | `@coffer-ui/slides` | ⏳ P2 | pptx viewer/editor wrapper (pptx-react-viewer fork), built-in Yjs collab |
 | `@coffer-ui/sheet` | ⏳ P3 | Univer spreadsheet (`<XlsxEditor>`), changeset collaboration |
 | `@coffer-ui/create` | ⏳ P4 | Feishu-style create menu / inline naming / template pickers |

@@ -1,0 +1,51 @@
+{
+  "name": "@coffer-ui/docs",
+  "version": "0.1.0",
+  "description": "Coffer UI docs: Plate 53 block editor with Yjs collaboration, slash menu and link cards.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./styles.css": "./src/styles/docs.css"
+  },
+  "files": [
+    "dist",
+    "src/styles"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@hocuspocus/provider": "^3.4.4",
+    "@platejs/basic-nodes": "^53.0.0",
+    "@platejs/code-block": "^53.0.0",
+    "@platejs/dnd": "^53.3.8",
+    "@platejs/indent": "^53.0.0",
+    "@platejs/list": "^53.1.3",
+    "@platejs/yjs": "^53.2.0",
+    "platejs": "^53.3.4",
+    "react-dnd": "^16.0.1",
+    "react-dnd-html5-backend": "^16.0.1",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.27",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "react": ">=18.3.1",
+    "react-dom": ">=18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}
