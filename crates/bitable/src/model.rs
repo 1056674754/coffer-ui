@@ -208,3 +208,11 @@ impl From<serde_json::Error> for ApiError {
         Self::new(500, "internal", err.to_string())
     }
 }
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}): {}", self.code, self.status, self.error)
+    }
+}
+
+impl std::error::Error for ApiError {}
