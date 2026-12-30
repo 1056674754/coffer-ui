@@ -1,0 +1,119 @@
+/* Coffer 内容中心岛（嵌入 #docRoot） */
+#docRoot.doc-root,
+#docRoot {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+}
+.cfcx-root {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  background: var(--cf-bg, #0f1013);
+  color: var(--cf-text, #e8eaee);
+  border: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  overflow: hidden;
+  font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.cfcx-side {
+  width: 232px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07));
+  background: var(--cf-bg-2, #131418);
+  min-height: 0;
+}
+.cfcx-side-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px 12px;
+}
+.cfcx-side-title { font-weight: 600; font-size: 13px; color: var(--cf-text, #e8eaee); }
+.cfcx-side-err { padding: 4px 12px; }
+.cfcx-side-empty { padding: 14px 12px; color: var(--cf-text-dim, #949aa6); font-size: 12px; display: grid; gap: 6px; }
+.cfcx-list { list-style: none; margin: 0; padding: 4px 6px 10px; overflow: auto; flex: 1; min-height: 0; }
+.cfcx-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--cf-text, #e8eaee);
+  user-select: none;
+}
+.cfcx-item:hover { background: rgba(255, 255, 255, 0.045); }
+.cfcx-item.on { background: rgba(77, 128, 255, 0.16); color: #fff; }
+.cfcx-ico {
+  width: 18px; height: 18px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 4px;
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--cf-text-dim, #949aa6);
+}
+.cfcx-ico--doc { background: rgba(77, 128, 255, 0.18); color: #7aa2ff; }
+.cfcx-ico--sheet { background: rgba(52, 199, 89, 0.16); color: #5ad67d; }
+.cfcx-ico--slides { background: rgba(255, 159, 10, 0.16); color: #ffb340; }
+.cfcx-ico--table { background: rgba(154, 111, 240, 0.18); color: #b493ff; }
+.cfcx-ico--folder { background: transparent; color: var(--cf-text-faint, #6d7280); }
+.cfcx-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.cfcx-item-del {
+  border: 0; background: transparent; color: var(--cf-text-faint, #6d7280);
+  cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; opacity: 0;
+}
+.cfcx-item:hover .cfcx-item-del { opacity: 1; }
+.cfcx-item-del:hover { color: var(--cf-danger, #e5484d); background: rgba(229, 72, 77, 0.12); }
+
+.cfcx-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--cf-bg, #0f1013); }
+.cfcx-head {
+  display: flex; align-items: center; gap: 10px;
+  height: 44px; padding: 0 14px; flex: none;
+  border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07));
+}
+.cfcx-kind {
+  font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07); color: var(--cf-text-dim, #949aa6);
+}
+.cfcx-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 42%; }
+.cfcx-room { margin-left: auto; font-size: 11px; color: var(--cf-text-faint, #6d7280); font-family: ui-monospace, Menlo, monospace; }
+.cfcx-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.cfcx-body > * { flex: 1; min-height: 0; }
+
+.cfcx-loading { display: grid; place-items: center; height: 100%; color: var(--cf-text-dim, #949aa6); font-size: 12.5px; padding: 24px; }
+.cfcx-error { color: var(--cf-danger, #e5484d); font-size: 12px; }
+.cfcx-muted { color: var(--cf-text-dim, #949aa6); font-size: 12px; }
+.cfcx-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 30px; text-align: center; color: var(--cf-text-dim, #949aa6); }
+.cfcx-empty--big { gap: 12px; }
+.cfcx-empty-title { font-size: 15px; font-weight: 600; color: var(--cf-text, #e8eaee); }
+.cfcx-empty .cfcx-muted { max-width: 460px; line-height: 1.65; }
+.cfcx-btn { height: 30px; padding: 0 14px; border-radius: 7px; border: 1px solid var(--cf-line-2, rgba(255, 255, 255, 0.11)); background: var(--cf-bg-2, #131418); color: inherit; cursor: pointer; font-size: 12.5px; }
+.cfcx-btn.primary { background: var(--cf-accent, #4d80ff); border-color: transparent; color: #fff; }
+.cfcx-btn:disabled { opacity: 0.6; cursor: default; }
+
+.cfcx-editor-col { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.cfcx-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; flex: none; border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07)); font-size: 12px; }
+.cfcx-chip { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--cf-text-dim, #949aa6); }
+.cfcx-chip[data-state="synced"], .cfcx-chip[data-state="open"], .cfcx-chip[data-state="connected"] { background: rgba(52, 199, 89, 0.16); color: #5ad67d; }
+.cfcx-chip[data-state="rejected"], .cfcx-chip[data-state="closed"] { background: rgba(229, 72, 77, 0.14); color: var(--cf-danger, #e5484d); }
+
+.cfcx-doc-pane { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.cfcx-doc-status { flex: none; padding: 5px 14px; font-size: 11.5px; color: var(--cf-text-faint, #6d7280); border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07)); }
+.cfcx-doc-editor { flex: 1; min-height: 0; overflow: auto; padding: 18px clamp(16px, 6vw, 80px); }
+/* docs.css 以 .kb-* 类为根，这里放宽最大宽度并继承深色 token */
+.cfcx-doc-editor [contenteditable="true"] { outline: none; min-height: 320px; }
+.cfcx-doc-editor .docs-editor, .cfcx-doc-editor [class*="docs-"] { max-width: none; }
+
+.cfcx-univer { flex: 1; min-height: 0; position: relative; display: flex; }
+.cfcx-univer > * { flex: 1; min-width: 0; min-height: 0; }
+.cfcx-slides { flex: 1; min-height: 0; position: relative; display: flex; }
+.cfcx-slides > * { flex: 1; min-width: 0; min-height: 0; }
+.cfcx-bitable { flex: 1; min-height: 0; position: relative; display: flex; }
+.cfcx-bitable > * { flex: 1; min-width: 0; min-height: 0; }

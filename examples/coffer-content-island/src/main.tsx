@@ -1,0 +1,492 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+import "@coffer-ui/core/tokens.css";
+import "@coffer-ui/docs/styles.css";
+import "@coffer-ui/create/styles.css";
+import "@coffer-ui/slides/styles.css";
+import "@coffer-ui/sheet/styles.css";
+import "@coffer-ui/bitable/styles.css";
+import "./island.css";
+
+import { DocsPlateEditor } from "@coffer-ui/docs";
+import { CreateMenu } from "@coffer-ui/create";
+import { SlidesEditor } from "@coffer-ui/slides";
+import { XlsxEditor, SheetCollabClient } from "@coffer-ui/sheet";
+import { BitableClient, BitableGrid } from "@coffer-ui/bitable";
+
+export type ContentKind = "doc" | "folder" | "slides" | "sheet" | "table";
+
+export interface ContentItem {
+  id: number;
+  parentId: number | null;
+  kind: ContentKind;
+  title: string;
+  sortOrder: number;
+  meta: Record<string, unknown>;
+  room: string;
+  updatedMs: number;
+}
+
+export interface MountOptions {
+  projectId: number;
+  archived?: boolean;
+  userName?: string;
+}
+
+const KIND_LABEL: Record<string, string> = {
+  doc: "文档",
+  folder: "文件夹",
+  slides: "幻灯片",
+  sheet: "电子表格",
+  table: "多维表格",
+};
+
+async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    ...init,
+    headers: { ...(init?.body && !(init.body instanceof ArrayBuffer) && !(init.body instanceof Uint8Array) ? { "content-type": "application/json" } : {}), ...(init?.headers || {}) },
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j?.error) msg = j.error;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  if (res.status === 204) return null as T;
+  const ct = res.headers.get("content-type") || "";
+  return (ct.includes("json") ? res.json() : res.arrayBuffer()) as Promise<T>;
+}
+
+function wsOrigin(path: string): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}${path}`;
+}
+
+function docsWsUrl(docsPort: number): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.hostname}:${docsPort}`;
+}
+
+function blobUrl(projectId: number, itemId: number): string {
+  return `/api/projects/${projectId}/content/${itemId}/blob`;
+}
+
+function sortTree(items: ContentItem[]): ContentItem[] {
+  return [...items].sort((a, b) => (a.parentId ?? 0) - (b.parentId ?? 0) || a.sortOrder - b.sortOrder || a.id - b.id);
+}
+
+/* ---------------- 文档（Plate + Hocuspocus） ---------------- */
+function DocPane(props: { pid: number; item: ContentItem; docsPort: number; readOnly: boolean; userName: string }) {
+  const { pid, item, docsPort, readOnly, userName } = props;
+  const [syncState, setSyncState] = useState("loading");
+  const [cloud, setCloud] = useState("connecting");
+  // 回调必须保持引用稳定：DocsPlateEditorRuntime 的初始化 effect 依赖 onSyncStateChange，
+  // 若每次渲染都新建函数，setSyncState 触发的重渲染会让 effect 反复 cleanup+重跑，永远停在 loading。
+  const onSyncStateChange = useCallback((s: string) => setSyncState(s), []);
+  const remote = useMemo(
+    () => ({
+      wsUrl: docsWsUrl(docsPort),
+      docId: item.room,
+      token: "",
+      snapshot: null,
+      initialPlainText: null as string | null,
+      onCloudStatusChange: (status: string) => setCloud(status),
+      onDigestDue: (plainText: string) => {
+        void api(`/api/projects/${pid}/content/${item.id}/text`, { method: "PUT", body: JSON.stringify({ plaintext: plainText }) }).catch(() => {});
+      },
+    }),
+    [docsPort, item.id, item.room, pid],
+  );
+  return (
+    <div className="cfcx-doc-pane">
+      <div className="cfcx-doc-status" data-state={syncState}>
+        {syncState === "synced" ? `已同步 · 协同 ${cloud}` : `同步中…（${syncState}）`} · {userName}
+      </div>
+      <div className="cfcx-doc-editor">
+        <DocsPlateEditor
+          documentId={item.room}
+          syncKey={`coffer-content-${pid}-${item.room}`}
+          readOnly={readOnly}
+          onSyncStateChange={onSyncStateChange}
+          remote={remote as any}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 电子表格（Univer + changeset 房间） ---------------- */
+function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string }) {
+  const { pid, item, readOnly, userName } = props;
+  const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
+  const [err, setErr] = useState("");
+  const [collabState, setCollabState] = useState("connecting");
+  const [rev, setRev] = useState(0);
+  const [peers, setPeers] = useState<string[]>([]);
+  const clientRef = useRef<SheetCollabClient | null>(null);
+  const handleRef = useRef<any>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBytes(undefined);
+    api<ArrayBuffer | null>(blobUrl(pid, item.id))
+      .then((buf) => {
+        if (cancelled) return;
+        setBytes(buf && buf.byteLength > 0 ? new Uint8Array(buf) : null);
+      })
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); setBytes(null); } });
+    return () => { cancelled = true; };
+  }, [pid, item.id]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    const wsUrl = `${wsOrigin(`/ws/sheet/${item.room}`)}`;
+    const client = new SheetCollabClient({
+      wsUrl,
+      docId: item.room,
+      clientId: `c-${Math.random().toString(36).slice(2, 8)}`,
+      role: "editor",
+      userName,
+      onStatus: (s) => setCollabState(s),
+      onPresence: (p) => {
+        if (!p.userName) return;
+        setPeers((prev) => (prev.includes(p.userName!) ? prev : [...prev, p.userName!]));
+      },
+      onChangeset: (cs) => {
+        // 实时收到远端 changeset：通过 Univer 命令服务重放（宿主窗口内生效）。
+        const handle = handleRef.current;
+        const univerApi = handle?.getUniverAPI?.();
+        if (!univerApi) return;
+        for (const m of cs.mutations) {
+          try {
+            univerApi.executeCommand?.(m.id, m.params);
+          } catch { /* 单个 mutation 不兼容不阻塞后续 */ }
+        }
+      },
+    });
+    client.connect();
+    clientRef.current = client;
+    return () => { client.close(); clientRef.current = null; };
+  }, [item.room, readOnly, userName]);
+
+  const lastRev = useRef(0);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const c = clientRef.current;
+      if (!c) return;
+      const cur = c.currentRev;
+      if (cur !== lastRev.current) { lastRev.current = cur; setRev(cur); }
+    }, 400);
+    return () => clearInterval(t);
+  }, []);
+
+  if (bytes === undefined) return <div className="cfcx-loading">正在加载电子表格…</div>;
+  return (
+    <div className="cfcx-editor-col">
+      <div className="cfcx-bar">
+        <span className="cfcx-chip" data-state={collabState}>{collabState === "synced" ? "协同已连接" : collabState}</span>
+        <span className="cfcx-muted">rev {rev}</span>
+        {peers.length ? <span className="cfcx-muted">{userName}、{peers.filter((p) => p !== userName).join("、")} 在线</span> : null}
+        {err ? <span className="cfcx-error">{err}</span> : null}
+      </div>
+      <div className="cfcx-univer">
+        <XlsxEditor
+          initialBytes={bytes}
+          onReady={(h) => { handleRef.current = h as any; }}
+          onSave={async (buf) => {
+            await api(blobUrl(pid, item.id), { method: "PUT", body: new Uint8Array(buf) as any, headers: { "content-type": "application/octet-stream" } });
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 幻灯片（pptx-viewer + y-websocket） ---------------- */
+function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string }) {
+  const { pid, item, readOnly, userName } = props;
+  const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
+  const [err, setErr] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBytes(undefined);
+    api<ArrayBuffer | null>(blobUrl(pid, item.id))
+      .then((buf) => { if (!cancelled) setBytes(buf && buf.byteLength > 0 ? new Uint8Array(buf) : null); })
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); setBytes(null); } });
+    return () => { cancelled = true; };
+  }, [pid, item.id]);
+
+  const host = useMemo(
+    () => ({
+      loadBytes: async (_assetId: string) => bytes as Uint8Array,
+      saveBytes: async (_assetId: string, next: Uint8Array) => {
+        await api(blobUrl(pid, item.id), { method: "PUT", body: next as any, headers: { "content-type": "application/octet-stream" } });
+      },
+      collab: async (_assetId: string) => ({
+        wsUrl: wsOrigin("/ws/yjs"),
+        roomId: item.room,
+        role: readOnly ? "viewer" : "editor",
+      }),
+    }),
+    [bytes, item.id, item.room, pid, readOnly],
+  );
+
+  const onPick = async (file: File) => {
+    setUploading(true);
+    setErr("");
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      await api(blobUrl(pid, item.id), { method: "PUT", body: buf as any, headers: { "content-type": "application/octet-stream" } });
+      setBytes(buf);
+    } catch (e: any) {
+      setErr(String(e.message || e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  if (bytes === undefined) return <div className="cfcx-loading">正在加载幻灯片…</div>;
+  if (!bytes) {
+    return (
+      <div className="cfcx-empty">
+        <div className="cfcx-empty-title">这个幻灯片还没有 pptx 文件</div>
+        <div className="cfcx-muted">上传一个 .pptx 后即可在 Coffer 内协作编辑，改动会实时同步并写回存储。</div>
+        <button className="cfcx-btn primary" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? "上传中…" : "选择 .pptx 文件"}</button>
+        <input ref={fileRef} type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void onPick(f); }} />
+        {err ? <div className="cfcx-error">{err}</div> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="cfcx-editor-col">
+      <div className="cfcx-bar"><span className="cfcx-muted">Yjs 实时协同 · {userName}{readOnly ? "（只读）" : ""}</span>{err ? <span className="cfcx-error">{err}</span> : null}</div>
+      <div className="cfcx-slides">
+        <SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "editor"} onError={(m: string) => setErr(m)} />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 多维表格（coffer-bitable） ---------------- */
+function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; onMeta: (meta: Record<string, unknown>) => Promise<void> }) {
+  const { pid, item, userName, onMeta } = props;
+  const [tableId, setTableId] = useState<string | null>(typeof item.meta.bitableTableId === "string" ? (item.meta.bitableTableId as string) : null);
+  const [err, setErr] = useState("");
+  const client = useMemo(() => new BitableClient({ baseUrl: "" }), []);
+
+  useEffect(() => {
+    if (tableId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { table } = await client.createTable(item.title || "未命名多维表格");
+        // 建表默认 3 列：名称 / 状态 / 进度
+        await client.createField(table.id, "名称", "text");
+        await client.createField(table.id, "状态", "single_select", { choices: [{ name: "待开始" }, { name: "进行中" }, { name: "已完成" }] });
+        await client.createField(table.id, "进度", "number");
+        await onMeta({ ...item.meta, bitableTableId: table.id });
+        if (!cancelled) setTableId(table.id);
+      } catch (e: any) {
+        if (!cancelled) setErr(String(e.message || e));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [client, item.meta, item.title, onMeta, tableId]);
+
+  if (err) return <div className="cfcx-empty"><div className="cfcx-error">{err}</div></div>;
+  if (!tableId) return <div className="cfcx-loading">正在初始化多维表格…</div>;
+  return (
+    <div className="cfcx-editor-col">
+      <div className="cfcx-bar"><span className="cfcx-muted">实时协同 · {userName} · /api/bitable 项目 {pid}</span></div>
+      <div className="cfcx-bitable">
+        <BitableGrid client={client} tableId={tableId} userName={userName} live={{ wsUrl: wsOrigin("/ws/bitable") }} />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 工作区 ---------------- */
+function ContentWorkspace(props: { opts: MountOptions }) {
+  const { opts } = props;
+  const { projectId: pid, archived = false, userName = "" } = opts;
+  const [items, setItems] = useState<ContentItem[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [docsPort, setDocsPort] = useState<number>(8732);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async (selectId?: number | null) => {
+    try {
+      const d = await api<{ items: ContentItem[] }>(`/api/projects/${pid}/content`);
+      const list = sortTree(d.items || []);
+      setItems(list);
+      if (selectId !== undefined) setSelected(selectId);
+      setErr("");
+    } catch (e: any) {
+      setErr(String(e.message || e));
+    } finally {
+      setLoading(false);
+    }
+  }, [pid]);
+
+  useEffect(() => {
+    void refresh();
+    api<{ docsPort: number }>("/api/content/config").then((c) => setDocsPort(c.docsPort)).catch(() => {});
+  }, [refresh]);
+
+  const host = useMemo(
+    () => ({
+      createNode: async (kind: string, opts?: { parentId?: string | null }) => {
+        const d = await api(`/api/projects/${pid}/content`, {
+          method: "POST",
+          body: JSON.stringify({ kind, parentId: opts?.parentId ? Number(opts.parentId) : undefined }),
+        });
+        await refresh(d.item.id);
+        return { id: String(d.item.id), defaultTitle: d.item.title };
+      },
+      renameNode: async (id: string, title: string) => {
+        await api(`/api/projects/${pid}/content/${id}`, { method: "PATCH", body: JSON.stringify({ title }) });
+        await refresh();
+      },
+    }),
+    [pid, refresh],
+  );
+
+  const current = items.find((x) => x.id === selected) || null;
+  const rename = async (item: ContentItem) => {
+    const next = window.prompt("重命名", item.title);
+    if (!next || next.trim() === "" || next.trim() === item.title) return;
+    try {
+      await api(`/api/projects/${pid}/content/${item.id}`, { method: "PATCH", body: JSON.stringify({ title: next.trim() }) });
+      await refresh();
+    } catch (e: any) { setErr(String(e.message || e)); }
+  };
+  const remove = async (item: ContentItem) => {
+    if (!window.confirm(`删除「${item.title || "未命名"}」？${item.kind === "folder" ? "文件夹内内容会一并删除。" : ""}`)) return;
+    try {
+      await api(`/api/projects/${pid}/content/${item.id}`, { method: "DELETE" });
+      await refresh(selected === item.id ? null : undefined);
+    } catch (e: any) { setErr(String(e.message || e)); }
+  };
+
+  const depthOf = (item: ContentItem): number => {
+    let d = 0;
+    let p = item.parentId;
+    let guard = 0;
+    while (p != null && guard++ < 16) {
+      const parent = items.find((x) => x.id === p);
+      if (!parent) break;
+      d += 1;
+      p = parent.parentId;
+    }
+    return d;
+  };
+
+  return (
+    <div className="cfcx-root">
+      <aside className="cfcx-side">
+        <div className="cfcx-side-top">
+          <span className="cfcx-side-title">内容</span>
+          {archived ? null : <CreateMenu host={host as any} onCreated={async () => { await refresh(); }} />}
+        </div>
+        {err ? <div className="cfcx-error cfcx-side-err">{err}</div> : null}
+        {loading ? <div className="cfcx-loading">加载中…</div> : null}
+        {!loading && items.length === 0 ? (
+          <div className="cfcx-side-empty">
+            <div>还没有文档、表格或幻灯片</div>
+            <div className="cfcx-muted">用上方「新建」创建第一个内容，或导入已有文件。</div>
+          </div>
+        ) : null}
+        <ul className="cfcx-list">
+          {items.map((it) => (
+            <li
+              key={it.id}
+              className={`cfcx-item${selected === it.id ? " on" : ""} cfcx-item--${it.kind}`}
+              style={{ paddingLeft: 10 + depthOf(it) * 14 }}
+              onClick={() => setSelected(it.id)}
+              onDoubleClick={() => { if (!archived) void rename(it); }}
+              title={`${KIND_LABEL[it.kind] || it.kind} · ${it.title || "未命名"}（双击重命名）`}
+            >
+              <span className={`cfcx-ico cfcx-ico--${it.kind}`}>
+                {it.kind === "folder" ? "▸" : it.kind === "doc" ? "文" : it.kind === "sheet" ? "表" : it.kind === "slides" ? "演" : "多"}
+              </span>
+              <span className="cfcx-item-name">{it.title || "未命名"}</span>
+              {!archived ? (
+                <button className="cfcx-item-del" title="删除" onClick={(e) => { e.stopPropagation(); void remove(it); }}>×</button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <section className="cfcx-main">
+        {!current ? (
+          <div className="cfcx-empty cfcx-empty--big">
+            <div className="cfcx-empty-title">Coffer 内容中心</div>
+            <div className="cfcx-muted">文档（Plate）、电子表格（Univer）、幻灯片（pptx-viewer）与多维表格都支持多人在线实时协同。从左侧选择或新建内容开始。</div>
+          </div>
+        ) : current.kind === "folder" ? (
+          <div className="cfcx-empty">
+            <div className="cfcx-empty-title">{current.title || "未命名文件夹"}</div>
+            <div className="cfcx-muted">共 {items.filter((x) => x.parentId === current.id).length} 个子项。文件夹仅用于组织，不含正文。</div>
+          </div>
+        ) : (
+          <>
+            <header className="cfcx-head">
+              <span className="cfcx-kind">{KIND_LABEL[current.kind]}</span>
+              <span className="cfcx-title">{current.title || "未命名"}</span>
+              <span className="cfcx-room" title="协同房间">{current.room}</span>
+            </header>
+            <div className="cfcx-body">
+              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} /> : null}
+              {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} /> : null}
+              {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} /> : null}
+              {current.kind === "table" ? (
+                <BitablePane
+                  key={current.id}
+                  pid={pid}
+                  item={current}
+                  readOnly={archived}
+                  userName={userName}
+                  onMeta={async (meta) => {
+                    await api(`/api/projects/${pid}/content/${current.id}`, { method: "PATCH", body: JSON.stringify({ meta }) });
+                    await refresh();
+                  }}
+                />
+              ) : null}
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const roots = new WeakMap<HTMLElement, Root>();
+
+export function mountContentWorkspace(root: HTMLElement, opts: MountOptions): () => void {
+  let r = roots.get(root);
+  if (!r) {
+    r = createRoot(root);
+    roots.set(root, r);
+  }
+  r.render(<ContentWorkspace opts={opts} />);
+  return () => {
+    r?.unmount();
+    roots.delete(root);
+  };
+}
+
+export function unmountContentWorkspace(root: HTMLElement): void {
+  const r = roots.get(root);
+  if (r) {
+    r.unmount();
+    roots.delete(root);
+  }
+}

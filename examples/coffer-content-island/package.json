@@ -1,0 +1,36 @@
+{
+  "name": "@coffer-ui/example-content-island",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Coffer 主壳内嵌的内容中心 React 岛：文档(Plate)/电子表格(Univer)/幻灯片(pptx-viewer)/多维表格 + 飞书式新建菜单，构建为单文件 island.js + island.css。",
+  "scripts": {
+    "build": "esbuild src/main.tsx --bundle --format=iife --global-name=CofferUI --jsx=automatic --loader:.css=css --outdir=dist --log-level=warning",
+    "typecheck": "tsc -p tsconfig.json --noEmit || true"
+  },
+  "dependencies": {
+    "@coffer-ui/bitable": "workspace:*",
+    "@coffer-ui/core": "workspace:*",
+    "@coffer-ui/create": "workspace:*",
+    "@coffer-ui/docs": "workspace:*",
+    "@coffer-ui/sheet": "workspace:*",
+    "@coffer-ui/slides": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ai": "^6.0.0",
+    "@ai-sdk/react": "^4.0.76",
+    "fast-xml-parser": "^5.10.1",
+    "framer-motion": "^12.42.2",
+    "i18next": "^26.3.6",
+    "react-i18next": "^17.0.9",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.1",
+    "lucide-react": "^1.24.0",
+    "react-icons": "^5.7.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "esbuild": "^0.25.0"
+  }
+}

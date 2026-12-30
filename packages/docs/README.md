@@ -13,12 +13,10 @@ Plate 53 document editor extracted from eduhub `kbdocs` (`apps/web/src/pages/doc
 - Plain-text helpers: `serializeDocsPlainText` / `parseDocsPlainText`.
 - Demo seeds and storage keys in `docsWorkspace.ts` (prefix `coffer_ui_docs_*`).
 
-## Not yet done (P1/P1b)
+## Integration status
 
-- Host-side load/save wiring (bytes / snapshot / auth) through `@coffer-ui/core` `DocsHost` — currently the editor still takes `wsUrl/docId/token/snapshot/initialPlainText`.
-- Real embed renderers plugged in from `@coffer-ui/sheet` / `@coffer-ui/bitable` / `@coffer-ui/slides`.
-- Stylesheet cleanup: `src/styles/docs.css` is the eduhub `DocsWorkspacePage.css` (1872 lines) including workspace chrome; needs pruning to editor-only + `--cf-*` token mapping.
-- Demo app (`examples/docs`) booting two tabs against a local collab endpoint.
+- Used by Coffer through `examples/coffer-content-island`: `DocsPlateEditor` connects to the Rust Hocuspocus-compatible server (`crates/collab` `docs`), real-time sync across browsers verified.
+- Still open: host-side `DocsHost`/`DocsWorkspace` wrapper (editors currently receive `wsUrl/docId/token/snapshot` directly), real embed renderers from sibling packages, and pruning `styles/docs.css` onto `--cf-*` tokens.
 
 ## Usage
 

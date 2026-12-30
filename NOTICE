@@ -12,6 +12,9 @@ MIT
   - glide-data-grid (@glideapps/glide-data-grid)       https://github.com/glideapps/glide-data-grid
   - React, React DOM                                    https://react.dev
   - react-dnd / react-dnd-html5-backend                https://react-dnd.github.io/react-dnd
+  - axum, tokio, rusqlite, yrs, yrs-axum, hocuspocu-rs
+    (Rust crates used by crates/bitable and crates/collab)
+                                                        https://crates.io
 
 Apache-2.0
   - Univer (open-source core packages, e.g. @univerjs/presets,
@@ -26,4 +29,4 @@ Apache-2.0
     Modifications are documented in the fork's PATCHES.md (upstream repo).
     Redistributions must keep the upstream LICENSE / NOTICE and state changes.
 
-All other code in this repository is licensed under MIT (see LICENSE).
+All other code in this repository (including packages/* and crates/*) is licensed under MIT (see LICENSE).
