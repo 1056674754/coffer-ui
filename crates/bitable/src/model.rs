@@ -95,6 +95,33 @@ pub struct Revision {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hook {
+    pub id: String,
+    pub table_id: String,
+    pub name: String,
+    /// Event name, e.g. `record.created`, or `*` for all events of the table.
+    pub event: String,
+    /// `ws` (fan out on LiveHub as `hook.fired`) or `webhook` (queued delivery).
+    pub action: String,
+    pub config: Value,
+    pub enabled: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookDelivery {
+    pub id: i64,
+    pub hook_id: String,
+    pub table_id: String,
+    pub event: String,
+    pub payload: Value,
+    pub status: String,
+    pub attempts: i64,
+    pub created_at: i64,
+    pub delivered_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Conjunction {
     And,

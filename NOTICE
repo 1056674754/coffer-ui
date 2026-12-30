@@ -26,7 +26,8 @@ Apache-2.0
     current official SheetJS distribution.
   - pptx-viewer (packages/react = pptx-react-viewer fork, 3.0.5-suis.*)
                                                         https://github.com/ChristopherVR/pptx-viewer
-    Modifications are documented in the fork's PATCHES.md (upstream repo).
+    Fork: https://github.com/1056674754/pptx-viewer (branch suis/3.0.5-suis.7).
+    Modifications are documented in PATCHES.md at the fork branch tip (upstream repo is archived).
     Redistributions must keep the upstream LICENSE / NOTICE and state changes.
 
 All other code in this repository (including packages/* and crates/*) is licensed under MIT (see LICENSE).

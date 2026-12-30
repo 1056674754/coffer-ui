@@ -1,0 +1,14 @@
+[package]
+name = "coffer-docs-server"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Hocuspocus-compatible docs collaboration server (coffer-collab docs)"
+license = "MIT"
+
+[[bin]]
+name = "coffer-docs-server"
+path = "src/main.rs"
+
+[dependencies]
+coffer-collab = { path = "../collab" }
+tokio = { version = "1", features = ["full"] }

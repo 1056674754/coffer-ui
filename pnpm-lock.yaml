@@ -346,6 +346,9 @@ importers:
       '@e965/xlsx':
         specifier: ^0.20.3
         version: 0.20.3
+      '@univerjs/core':
+        specifier: ^1.7.0
+        version: 1.7.0(react@18.3.1)(rxjs@7.8.2)
       '@univerjs/preset-sheets-core':
         specifier: ^1.0.2
         version: 1.7.0(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rxjs@7.8.2)

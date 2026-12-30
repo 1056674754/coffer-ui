@@ -1,3 +1,5 @@
+@import "pptx-react-viewer/styles.css";
+
 .cf-slides {
   position: relative;
   width: 100%;

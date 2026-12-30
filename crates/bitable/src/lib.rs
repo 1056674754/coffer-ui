@@ -14,6 +14,7 @@
 
 pub mod api;
 pub mod db;
+pub mod formula;
 pub mod model;
 pub mod ws;
 
@@ -24,8 +25,8 @@ use axum::Router;
 
 pub use db::Store;
 pub use model::{
-    ApiError, Comment, Condition, Conjunction, Field, Filter, QueryResult, QuerySpec, Record,
-    Revision, SortSpec, Table, View, FIELD_TYPES,
+    ApiError, Comment, Condition, Conjunction, Field, Filter, Hook, HookDelivery, QueryResult,
+    QuerySpec, Record, Revision, SortSpec, Table, View, FIELD_TYPES,
 };
 pub use ws::LiveHub;
 
@@ -52,6 +53,26 @@ impl BitableState {
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
         self
+    }
+
+    /// Publish a live event and run the table's hooks: matching `ws` hooks are
+    /// additionally fanned out as `hook.fired`; `webhook` hooks queue a delivery.
+    pub fn emit(&self, table_id: &str, kind: &str, payload: serde_json::Value) {
+        let fired = self
+            .store
+            .lock()
+            .map(|store| store.dispatch_hooks(table_id, kind, &payload).unwrap_or_default())
+            .unwrap_or_default();
+        self.hub.publish(table_id, kind, payload.clone());
+        for (hook, delivery) in fired {
+            if hook.action == "ws" {
+                self.hub.publish(
+                    table_id,
+                    "hook.fired",
+                    serde_json::json!({ "hook": hook, "delivery": delivery, "event": kind, "data": payload }),
+                );
+            }
+        }
     }
 }
 

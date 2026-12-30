@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import i18next from "i18next";
+import { initReactI18next } from "react-i18next";
 
 import "@coffer-ui/core/tokens.css";
 import "@coffer-ui/docs/styles.css";
@@ -11,9 +13,20 @@ import "./island.css";
 
 import { DocsPlateEditor } from "@coffer-ui/docs";
 import { CreateMenu } from "@coffer-ui/create";
-import { SlidesEditor } from "@coffer-ui/slides";
+import { SlidesEditor, slidesTranslationsEn } from "@coffer-ui/slides";
 import { XlsxEditor, SheetCollabClient } from "@coffer-ui/sheet";
 import { BitableClient, BitableGrid } from "@coffer-ui/bitable";
+
+// pptx-react-viewer 内部直接调用 useTranslation()，不自带 I18nextProvider / i18n 实例；
+// 宿主必须在渲染 SlidesEditor 前初始化全局 i18next，否则读取 i18n.options.resources 崩溃。
+if (!i18next.isInitialized) {
+  void i18next.use(initReactI18next).init({
+    lng: "zh-CN",
+    fallbackLng: "en",
+    resources: { "zh-CN": { translation: slidesTranslationsEn }, en: { translation: slidesTranslationsEn } },
+    interpolation: { escapeValue: false },
+  });
+}
 
 export type ContentKind = "doc" | "folder" | "slides" | "sheet" | "table";
 
@@ -32,6 +45,8 @@ export interface MountOptions {
   projectId: number;
   archived?: boolean;
   userName?: string;
+  /** 深链聚焦的内容节点 id（白板 doc 卡进入内容中心时选中对应文档） */
+  initialItemId?: number;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -157,15 +172,12 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
         setPeers((prev) => (prev.includes(p.userName!) ? prev : [...prev, p.userName!]));
       },
       onChangeset: (cs) => {
-        // 实时收到远端 changeset：通过 Univer 命令服务重放（宿主窗口内生效）。
+        // 服务端广播给房间全部连接（含发起者）：自己的 changeset 跳过回放。
+        if (cs.clientId && cs.clientId === clientRef.current?.id) return;
+        // 实时收到远端 changeset：经 XlsxEditor 的 fromCollab 回放（不再回声给本地监听）。
         const handle = handleRef.current;
-        const univerApi = handle?.getUniverAPI?.();
-        if (!univerApi) return;
-        for (const m of cs.mutations) {
-          try {
-            univerApi.executeCommand?.(m.id, m.params);
-          } catch { /* 单个 mutation 不兼容不阻塞后续 */ }
-        }
+        if (!handle?.applyRemoteMutations) return;
+        void handle.applyRemoteMutations(cs.mutations);
       },
     });
     client.connect();
@@ -196,6 +208,7 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
       <div className="cfcx-univer">
         <XlsxEditor
           initialBytes={bytes}
+          onLocalMutations={(muts) => clientRef.current?.submit(muts)}
           onReady={(h) => { handleRef.current = h as any; }}
           onSave={async (buf) => {
             await api(blobUrl(pid, item.id), { method: "PUT", body: new Uint8Array(buf) as any, headers: { "content-type": "application/octet-stream" } });
@@ -337,9 +350,9 @@ function ContentWorkspace(props: { opts: MountOptions }) {
   }, [pid]);
 
   useEffect(() => {
-    void refresh();
+    void refresh(opts.initialItemId);
     api<{ docsPort: number }>("/api/content/config").then((c) => setDocsPort(c.docsPort)).catch(() => {});
-  }, [refresh]);
+  }, [refresh, opts.initialItemId]);
 
   const host = useMemo(
     () => ({

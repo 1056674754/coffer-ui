@@ -57,7 +57,7 @@ pub async fn create_table(State(state): AppState, Json(body): Json<CreateTableBo
     let table = store.create_table(&body.name)?;
     let view = store.create_view(&table.id, "表格", "grid", json!({}))?;
     drop(store);
-    state.hub.publish(&table.id, "table.created", json!({ "table": table, "defaultView": view }));
+    state.emit(&table.id, "table.created", json!({ "table": table, "defaultView": view }));
     Ok(Json(json!({ "table": table, "defaultView": view })))
 }
 
@@ -77,13 +77,13 @@ pub struct RenameTableBody {
 
 pub async fn patch_table(State(state): AppState, Path(table_id): Path<String>, Json(body): Json<RenameTableBody>) -> ApiResult {
     let table = state.store.lock().unwrap().rename_table(&table_id, &body.name)?;
-    state.hub.publish(&table_id, "table.updated", json!({ "table": table }));
+    state.emit(&table_id, "table.updated", json!({ "table": table }));
     Ok(Json(json!({ "table": table })))
 }
 
 pub async fn delete_table(State(state): AppState, Path(table_id): Path<String>) -> ApiResult {
     state.store.lock().unwrap().delete_table(&table_id)?;
-    state.hub.publish(&table_id, "table.deleted", json!({ "tableId": table_id }));
+    state.emit(&table_id, "table.deleted", json!({ "tableId": table_id }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -106,7 +106,7 @@ pub async fn list_fields(State(state): AppState, Path(table_id): Path<String>) -
 pub async fn create_field(State(state): AppState, Path(table_id): Path<String>, Json(body): Json<CreateFieldBody>) -> ApiResult {
     let options = if body.options.is_null() { json!({}) } else { body.options };
     let field = state.store.lock().unwrap().create_field(&table_id, &body.name, &body.field_type, options)?;
-    state.hub.publish(&table_id, "field.created", json!({ "field": field }));
+    state.emit(&table_id, "field.created", json!({ "field": field }));
     Ok(Json(json!({ "field": field })))
 }
 
@@ -121,7 +121,7 @@ pub struct PatchFieldBody {
 pub async fn patch_field(State(state): AppState, Path(field_id): Path<String>, Json(body): Json<PatchFieldBody>) -> ApiResult {
     let field = state.store.lock().unwrap().update_field(&field_id, body.name.as_deref(), body.options)?;
     let table_id = field.table_id.clone();
-    state.hub.publish(&table_id, "field.updated", json!({ "field": field }));
+    state.emit(&table_id, "field.updated", json!({ "field": field }));
     Ok(Json(json!({ "field": field })))
 }
 
@@ -130,7 +130,7 @@ pub async fn delete_field(State(state): AppState, Path(field_id): Path<String>) 
     let field = store.get_field(&field_id)?.ok_or_else(|| ApiError::not_found("field not found"))?;
     store.delete_field(&field_id)?;
     drop(store);
-    state.hub.publish(&field.table_id, "field.deleted", json!({ "fieldId": field_id }));
+    state.emit(&field.table_id, "field.deleted", json!({ "fieldId": field_id }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -175,7 +175,7 @@ pub async fn create_record(
 ) -> ApiResult {
     let who = opt_author(&headers, body.author.as_deref());
     let record = state.store.lock().unwrap().create_record(&table_id, &body.values, who.as_deref())?;
-    state.hub.publish(&table_id, "record.created", json!({ "record": record }));
+    state.emit(&table_id, "record.created", json!({ "record": record }));
     Ok(Json(json!({ "record": record })))
 }
 
@@ -196,7 +196,7 @@ pub async fn bulk_create_records(
     }
     drop(store);
     for rec in &created {
-        state.hub.publish(&table_id, "record.created", json!({ "record": rec }));
+        state.emit(&table_id, "record.created", json!({ "record": rec }));
     }
     Ok(Json(json!({ "records": created })))
 }
@@ -214,13 +214,13 @@ pub async fn patch_record(
 ) -> ApiResult {
     let who = opt_author(&headers, body.author.as_deref());
     let record = state.store.lock().unwrap().update_record(record_id, &body.values, body.version, who.as_deref())?;
-    state.hub.publish(&record.table_id, "record.updated", json!({ "record": record }));
+    state.emit(&record.table_id, "record.updated", json!({ "record": record }));
     Ok(Json(json!({ "record": record })))
 }
 
 pub async fn delete_record(State(state): AppState, Path(record_id): Path<i64>) -> ApiResult {
     let record = state.store.lock().unwrap().delete_record(record_id)?;
-    state.hub.publish(&record.table_id, "record.deleted", json!({ "recordId": record_id, "record": record }));
+    state.emit(&record.table_id, "record.deleted", json!({ "recordId": record_id, "record": record }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -243,7 +243,7 @@ pub async fn list_views(State(state): AppState, Path(table_id): Path<String>) ->
 pub async fn create_view(State(state): AppState, Path(table_id): Path<String>, Json(body): Json<CreateViewBody>) -> ApiResult {
     let config = if body.config.is_null() { json!({}) } else { body.config };
     let view = state.store.lock().unwrap().create_view(&table_id, &body.name, &body.view_type, config)?;
-    state.hub.publish(&table_id, "view.created", json!({ "view": view }));
+    state.emit(&table_id, "view.created", json!({ "view": view }));
     Ok(Json(json!({ "view": view })))
 }
 
@@ -257,7 +257,7 @@ pub struct PatchViewBody {
 
 pub async fn patch_view(State(state): AppState, Path(view_id): Path<String>, Json(body): Json<PatchViewBody>) -> ApiResult {
     let view = state.store.lock().unwrap().update_view(&view_id, body.name.as_deref(), body.config)?;
-    state.hub.publish(&view.table_id, "view.updated", json!({ "view": view }));
+    state.emit(&view.table_id, "view.updated", json!({ "view": view }));
     Ok(Json(json!({ "view": view })))
 }
 
@@ -266,7 +266,7 @@ pub async fn delete_view(State(state): AppState, Path(view_id): Path<String>) ->
     let view = store.get_view(&view_id)?.ok_or_else(|| ApiError::not_found("view not found"))?;
     store.delete_view(&view_id)?;
     drop(store);
-    state.hub.publish(&view.table_id, "view.deleted", json!({ "viewId": view_id }));
+    state.emit(&view.table_id, "view.deleted", json!({ "viewId": view_id }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -321,8 +321,89 @@ pub async fn import_csv(
     };
     let who = author(&headers);
     let imported = state.store.lock().unwrap().import_csv(&table_id, &csv, who.as_deref())?;
-    state.hub.publish(&table_id, "records.imported", json!({ "count": imported }));
+    state.emit(&table_id, "records.imported", json!({ "count": imported }));
     Ok(Json(json!({ "imported": imported })))
+}
+
+/* ----------------------------- hooks ----------------------------- */
+
+#[derive(Deserialize)]
+pub struct CreateHookBody {
+    #[serde(default)]
+    pub name: String,
+    pub event: String,
+    #[serde(default = "default_hook_action")]
+    pub action: String,
+    #[serde(default)]
+    pub config: Value,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+fn default_hook_action() -> String {
+    "ws".to_string()
+}
+
+pub async fn list_hooks(State(state): AppState, Path(table_id): Path<String>) -> ApiResult {
+    let hooks = state.store.lock().unwrap().list_hooks(&table_id)?;
+    Ok(Json(json!({ "hooks": hooks })))
+}
+
+pub async fn create_hook(
+    State(state): AppState,
+    Path(table_id): Path<String>,
+    Json(body): Json<CreateHookBody>,
+) -> ApiResult {
+    let hook = state.store.lock().unwrap().create_hook(
+        &table_id,
+        &body.name,
+        &body.event,
+        &body.action,
+        body.config,
+        body.enabled.unwrap_or(true),
+    )?;
+    Ok(Json(json!({ "hook": hook })))
+}
+
+#[derive(Deserialize)]
+pub struct PatchHookBody {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub config: Option<Value>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+pub async fn patch_hook(State(state): AppState, Path(hook_id): Path<String>, Json(body): Json<PatchHookBody>) -> ApiResult {
+    let hook = state.store.lock().unwrap().update_hook(
+        &hook_id,
+        body.name.as_deref(),
+        body.event.as_deref(),
+        body.action.as_deref(),
+        body.config,
+        body.enabled,
+    )?;
+    Ok(Json(json!({ "hook": hook })))
+}
+
+pub async fn delete_hook(State(state): AppState, Path(hook_id): Path<String>) -> ApiResult {
+    state.store.lock().unwrap().delete_hook(&hook_id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn list_deliveries(State(state): AppState, Path(hook_id): Path<String>) -> ApiResult {
+    let deliveries = state.store.lock().unwrap().list_deliveries(&hook_id)?;
+    Ok(Json(json!({ "deliveries": deliveries })))
+}
+
+pub async fn ack_delivery(State(state): AppState, Path(delivery_id): Path<i64>) -> ApiResult {
+    let delivery = state.store.lock().unwrap().ack_delivery(delivery_id)?;
+    Ok(Json(json!({ "delivery": delivery })))
 }
 
 /* ----------------------------- router ----------------------------- */
@@ -344,6 +425,10 @@ pub fn router(state: Arc<BitableState>) -> Router {
         .route("/api/bitable/views/{view_id}", patch(patch_view).delete(delete_view))
         .route("/api/bitable/tables/{table_id}/export.csv", get(export_csv))
         .route("/api/bitable/tables/{table_id}/import.csv", post(import_csv))
+        .route("/api/bitable/tables/{table_id}/hooks", get(list_hooks).post(create_hook))
+        .route("/api/bitable/hooks/{hook_id}", patch(patch_hook).delete(delete_hook))
+        .route("/api/bitable/hooks/{hook_id}/deliveries", get(list_deliveries))
+        .route("/api/bitable/deliveries/{delivery_id}/ack", post(ack_delivery))
         .route("/ws/bitable/{table_id}", get(crate::ws::ws_handler))
         .with_state(state)
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ICommandService } from "@univerjs/core";
 
 /**
  * Univer 电子表格编辑器(KB 文档 Excel 嵌入块的内核)。
@@ -194,9 +195,13 @@ function uiIsDark(containerId: string): boolean {
   }
 }
 
+export type XlsxEditorMutation = { id: string; params: Record<string, unknown> };
+
 export type XlsxEditorHandle = {
   /** 取当前编辑内容为 xlsx 字节;未就绪返回 null */
   toXlsxBytes: () => Promise<ArrayBuffer | null>;
+  /** 应用来自协同对端的 mutation 序列（fromCollab，不回声给本地监听器） */
+  applyRemoteMutations: (mutations: readonly XlsxEditorMutation[]) => Promise<void>;
 };
 
 export type XlsxEditorProps = {
@@ -204,11 +209,13 @@ export type XlsxEditorProps = {
   initialBytes: Uint8Array | null;
   /** 保存回调:宿主负责上传(拿 objectKey) */
   onSave: (bytes: ArrayBuffer) => Promise<void>;
+  /** 本地 mutation（单元格编辑等）→ 宿主提交到协同房间；来自对端的回放不会触发 */
+  onLocalMutations?: (mutations: XlsxEditorMutation[]) => void;
   onReady?: (handle: XlsxEditorHandle) => void;
   readonly className?: string;
 };
 
-export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEditorProps) {
+export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, className }: XlsxEditorProps) {
   const containerId = useRef(`${CONTAINER_PREFIX}${Date.now()}_${containerSeq++}`);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const univerApiRef = useRef<any>(null);
@@ -219,6 +226,9 @@ export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEdi
   const savingRef = useRef(false);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
+  const onLocalMutationsRef = useRef(onLocalMutations);
+  onLocalMutationsRef.current = onLocalMutations;
+  const commandServiceRef = useRef<any>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -244,7 +254,7 @@ export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEdi
               },
             };
 
-        const { univerAPI } = createUniver({
+        const { univer, univerAPI } = createUniver({
           locale: LocaleType.ZH_CN,
           locales: { [LocaleType.ZH_CN]: UniverPresetLocale },
           theme: defaultTheme,
@@ -276,6 +286,26 @@ export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEdi
         univerAPI.createWorkbook(snapshot as never);
         univerApiRef.current = univerAPI;
 
+        // 协同：Univer 1.7 的 ICommandService 暴露 onMutationExecutedForCollab，
+        // 只回调需要同步的 mutation（含 syncOnly）；fromCollab 回放不再回声。
+        try {
+          const injector = (univer as any).__getInjector?.();
+          const commandService = injector?.get?.(ICommandService) as any;
+          if (commandService?.onMutationExecutedForCollab) {
+            commandServiceRef.current = commandService;
+            commandService.onMutationExecutedForCollab((info: any, options: any) => {
+              if (options?.fromCollab) return;
+              if (!info || typeof info.id !== "string" || info.params == null) return;
+              // 只同步工作簿内容/结构的 mutation：富文本编辑器的内部 doc 缓冲与公式
+              // 计算进度属于本机 UI 状态，不适合跨端重放（会干扰对端选区/编辑态）。
+              if (info.id.startsWith("doc.mutation.") || info.id.startsWith("formula.mutation.")) return;
+              onLocalMutationsRef.current?.([{ id: info.id, params: info.params }]);
+            });
+          }
+        } catch {
+          /* 协同钩子不可用则退化为单机编辑 */
+        }
+
         // 自动保存(飞书式,1005 owner 定调:手动保存=风险更高):工作簿内容变更
         // 后 2s 防抖存一次。Ctrl+S 只作兜底,文案明说"已自动保存"。
         try {
@@ -298,6 +328,7 @@ export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEdi
         /* noop */
       }
       univerApiRef.current = null;
+      commandServiceRef.current = null;
     };
   }, [initialBytes]);
 
@@ -395,6 +426,22 @@ export function XlsxEditor({ initialBytes, onSave, onReady, className }: XlsxEdi
         const workbook = univerApiRef.current?.getActiveWorkbook?.();
         const snapshot = workbook?.save?.() as UniverWorkbookSnapshot | undefined;
         return snapshot ? snapshotToXlsxBytes(snapshot) : null;
+      },
+      applyRemoteMutations: async (mutations) => {
+        const cmd = commandServiceRef.current;
+        if (!cmd) return;
+        // Univer 每次 createWorkbook 生成随机 unitId，mutation params 里带的是
+        // 发起端 unitId；回放到本页前必须改成本页工作簿 id，否则命令静默不生效。
+        const localUnitId = univerApiRef.current?.getActiveWorkbook?.()?.getId?.();
+        for (const m of mutations) {
+          try {
+            const params: Record<string, unknown> = { ...(m.params || {}) };
+            if (localUnitId && typeof params.unitId === "string") params.unitId = localUnitId;
+            await cmd.executeCommand(m.id, params, { fromCollab: true });
+          } catch {
+            /* 单个 mutation 不兼容不阻塞后续 */
+          }
+        }
       },
     });
   }, [onReady]);

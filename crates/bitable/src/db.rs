@@ -7,8 +7,8 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use crate::model::{
-    ApiError, Comment, Condition, Conjunction, Field, Filter, QueryResult, QuerySpec, Record,
-    Revision, SortSpec, Table, View, FIELD_TYPES,
+    ApiError, Comment, Condition, Conjunction, Field, Filter, Hook, HookDelivery, QueryResult,
+    QuerySpec, Record, Revision, SortSpec, Table, View, FIELD_TYPES,
 };
 
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -123,6 +123,29 @@ impl Store {
               created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_brevisions_record ON bitable_revisions(record_id, version);
+            CREATE TABLE IF NOT EXISTS bitable_hooks (
+              id TEXT PRIMARY KEY,
+              table_id TEXT NOT NULL,
+              name TEXT NOT NULL DEFAULT '',
+              event TEXT NOT NULL,
+              action TEXT NOT NULL DEFAULT 'ws',
+              config TEXT NOT NULL DEFAULT '{}',
+              enabled INTEGER NOT NULL DEFAULT 1,
+              created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_bhooks_table ON bitable_hooks(table_id, created_at);
+            CREATE TABLE IF NOT EXISTS bitable_hook_deliveries (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              hook_id TEXT NOT NULL,
+              table_id TEXT NOT NULL,
+              event TEXT NOT NULL,
+              payload TEXT NOT NULL DEFAULT '{}',
+              status TEXT NOT NULL DEFAULT 'queued',
+              attempts INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL,
+              delivered_at INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_bhook_deliveries_hook ON bitable_hook_deliveries(hook_id, id);
             "#,
         )?;
         Ok(())
@@ -180,6 +203,8 @@ impl Store {
         tx.execute("DELETE FROM bitable_revisions WHERE record_id IN (SELECT id FROM bitable_records WHERE table_id = ?1)", [id])?;
         tx.execute("DELETE FROM bitable_comments WHERE record_id IN (SELECT id FROM bitable_records WHERE table_id = ?1)", [id])?;
         tx.execute("DELETE FROM bitable_records WHERE table_id = ?1", [id])?;
+        tx.execute("DELETE FROM bitable_hook_deliveries WHERE table_id = ?1", [id])?;
+        tx.execute("DELETE FROM bitable_hooks WHERE table_id = ?1", [id])?;
         tx.execute("DELETE FROM bitable_fields WHERE table_id = ?1", [id])?;
         tx.execute("DELETE FROM bitable_views WHERE table_id = ?1", [id])?;
         tx.execute("DELETE FROM bitable_tables WHERE id = ?1", [id])?;
@@ -291,11 +316,139 @@ impl Store {
             }
         }
         for f in &fields {
+            if is_computed(&f.field_type) {
+                continue;
+            }
             if let Some(v) = obj.get(&f.id) {
                 validate_field_value(f, v)?;
             }
         }
-        Ok(values.clone())
+        // Computed fields are derived on read; never persist client values for them.
+        let mut cleaned = values.clone();
+        if let Some(map) = cleaned.as_object_mut() {
+            for f in &fields {
+                if is_computed(&f.field_type) {
+                    map.remove(&f.id);
+                }
+            }
+        }
+        Ok(cleaned)
+    }
+
+    /* --------------------------- computed fields --------------------------- */
+
+    fn raw_field_value(&self, values: &Value, field_id: &str) -> Value {
+        values.get(field_id).cloned().unwrap_or(Value::Null)
+    }
+
+    fn eval_field_on_record(
+        &self,
+        table_id: &str,
+        values: &Value,
+        target: &Field,
+        visiting: &mut std::collections::HashSet<String>,
+    ) -> Value {
+        if !is_computed(&target.field_type) {
+            return self.raw_field_value(values, &target.id);
+        }
+        if !visiting.insert(target.id.clone()) {
+            return Value::Null;
+        }
+        let fields = match self.list_fields(table_id) {
+            Ok(f) => f,
+            Err(_) => {
+                visiting.remove(&target.id);
+                return Value::Null;
+            }
+        };
+        let out = match target.field_type.as_str() {
+            "formula" => {
+                let expr = target
+                    .options
+                    .get("expression")
+                    .or_else(|| target.options.get("formula"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if expr.is_empty() {
+                    Value::Null
+                } else {
+                    crate::formula::evaluate(expr, |name| {
+                        let Some(f) = fields.iter().find(|f| f.id == name || f.name == name) else {
+                            return Value::Null;
+                        };
+                        self.eval_field_on_record(table_id, values, f, visiting)
+                    })
+                }
+            }
+            "lookup" | "rollup" => {
+                let link_id = opt_field_ref(&target.options, &["linkFieldId", "relationFieldId", "linkField"]);
+                let target_ref = opt_field_ref(&target.options, &["targetFieldId", "lookupFieldId", "fieldId", "targetField"]);
+                let mut linked_values = Vec::new();
+                let mut link_count = 0usize;
+                if let (Some(link_id), Some(target_ref)) = (link_id, target_ref) {
+                    let link_value = self.raw_field_value(values, &link_id);
+                    for rid in record_ids_from_link(&link_value) {
+                        link_count += 1;
+                        let raw: Option<(String, String)> = self
+                            .conn
+                            .query_row(
+                                "SELECT table_id, values_json FROM bitable_records WHERE id = ?1",
+                                [rid],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
+                            .optional()
+                            .unwrap_or(None);
+                        let Some((tbl, vj)) = raw else { continue };
+                        let tv: Value = serde_json::from_str(&vj).unwrap_or_else(|_| json!({}));
+                        let tfields = self.list_fields(&tbl).unwrap_or_default();
+                        let Some(tf) = tfields.iter().find(|f| f.id == target_ref || f.name == target_ref) else {
+                            continue;
+                        };
+                        let got = self.eval_field_on_record(&tbl, &tv, tf, visiting);
+                        if !got.is_null() {
+                            linked_values.push(got);
+                        }
+                    }
+                }
+                if target.field_type == "lookup" {
+                    if target.options.get("single").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        linked_values.into_iter().next().unwrap_or(Value::Null)
+                    } else {
+                        Value::Array(linked_values)
+                    }
+                } else {
+                    let agg = target
+                        .options
+                        .get("aggregation")
+                        .or_else(|| target.options.get("rollup"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("sum");
+                    rollup_values(agg, &linked_values, link_count, &target.options)
+                }
+            }
+            _ => Value::Null,
+        };
+        visiting.remove(&target.id);
+        out
+    }
+
+    fn hydrate_record(&self, rec: &mut Record) {
+        let Ok(fields) = self.list_fields(&rec.table_id) else { return };
+        if !fields.iter().any(|f| is_computed(&f.field_type)) {
+            return;
+        }
+        let base = rec.values.clone();
+        let mut computed = Vec::new();
+        for f in fields.iter().filter(|f| is_computed(&f.field_type)) {
+            let mut visiting = std::collections::HashSet::new();
+            let v = self.eval_field_on_record(&rec.table_id, &base, f, &mut visiting);
+            computed.push((f.id.clone(), v));
+        }
+        if let Some(obj) = rec.values.as_object_mut() {
+            for (k, v) in computed {
+                obj.insert(k, v);
+            }
+        }
     }
 
     pub fn create_record(&self, table_id: &str, values: &Value, author: Option<&str>) -> Result<Record, ApiError> {
@@ -338,7 +491,7 @@ impl Store {
             "INSERT INTO bitable_revisions(record_id, version, snapshot, author, created_at) VALUES (?1, 1, ?2, ?3, ?4)",
             params![id, values.to_string(), author, ts],
         )?;
-        Ok(Record {
+        let mut rec = Record {
             id,
             table_id: table_id.to_string(),
             values,
@@ -347,7 +500,9 @@ impl Store {
             updated_by: author.map(|s| s.to_string()),
             created_at: ts,
             updated_at: ts,
-        })
+        };
+        self.hydrate_record(&mut rec);
+        Ok(rec)
     }
 
     fn row_to_record(r: &Row) -> rusqlite::Result<Record> {
@@ -364,7 +519,7 @@ impl Store {
         })
     }
 
-    pub fn get_record(&self, id: i64) -> Result<Option<Record>, ApiError> {
+    fn get_record_raw(&self, id: i64) -> Result<Option<Record>, ApiError> {
         Ok(self
             .conn
             .query_row(
@@ -375,8 +530,16 @@ impl Store {
             .optional()?)
     }
 
+    pub fn get_record(&self, id: i64) -> Result<Option<Record>, ApiError> {
+        let mut rec = self.get_record_raw(id)?;
+        if let Some(r) = rec.as_mut() {
+            self.hydrate_record(r);
+        }
+        Ok(rec)
+    }
+
     pub fn update_record(&self, id: i64, values: &Value, expected_version: Option<i64>, author: Option<&str>) -> Result<Record, ApiError> {
-        let current = self.get_record(id)?.ok_or_else(|| ApiError::not_found(format!("record {id} not found")))?;
+        let current = self.get_record_raw(id)?.ok_or_else(|| ApiError::not_found(format!("record {id} not found")))?;
         if let Some(expected) = expected_version {
             if expected != current.version {
                 return Err(ApiError::conflict(
@@ -400,7 +563,7 @@ impl Store {
             "INSERT INTO bitable_revisions(record_id, version, snapshot, author, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id, next_version, values.to_string(), author, ts],
         )?;
-        Ok(Record {
+        let mut rec = Record {
             id,
             table_id: current.table_id,
             values,
@@ -409,7 +572,9 @@ impl Store {
             updated_by: author.map(|s| s.to_string()),
             created_at: current.created_at,
             updated_at: ts,
-        })
+        };
+        self.hydrate_record(&mut rec);
+        Ok(rec)
     }
 
     pub fn delete_record(&self, id: i64) -> Result<Record, ApiError> {
@@ -558,6 +723,10 @@ impl Store {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(params_vec.iter()), Self::row_to_record)?;
         let mut records: Vec<Record> = rows.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for rec in &mut records {
+            self.hydrate_record(rec);
+        }
 
         if !effective.projection.is_empty() {
             for rec in &mut records {
@@ -706,12 +875,185 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /* ----------------------------- hooks ----------------------------- */
+
+    pub fn list_hooks(&self, table_id: &str) -> Result<Vec<Hook>, ApiError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, table_id, name, event, action, config, enabled, created_at FROM bitable_hooks WHERE table_id = ?1 ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map([table_id], Self::row_to_hook)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn row_to_hook(r: &Row) -> rusqlite::Result<Hook> {
+        let cfg: String = r.get(5)?;
+        Ok(Hook {
+            id: r.get(0)?,
+            table_id: r.get(1)?,
+            name: r.get(2)?,
+            event: r.get(3)?,
+            action: r.get(4)?,
+            config: serde_json::from_str(&cfg).unwrap_or_else(|_| json!({})),
+            enabled: r.get::<_, i64>(6)? != 0,
+            created_at: r.get(7)?,
+        })
+    }
+
+    pub fn get_hook(&self, id: &str) -> Result<Option<Hook>, ApiError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, table_id, name, event, action, config, enabled, created_at FROM bitable_hooks WHERE id = ?1",
+                [id],
+                Self::row_to_hook,
+            )
+            .optional()?)
+    }
+
+    pub fn create_hook(&self, table_id: &str, name: &str, event: &str, action: &str, config: Value, enabled: bool) -> Result<Hook, ApiError> {
+        self.require_table(table_id)?;
+        let event = event.trim();
+        if event.is_empty() {
+            return Err(ApiError::bad_request("hook event is empty"));
+        }
+        if !["ws", "webhook"].contains(&action) {
+            return Err(ApiError::bad_request(format!("unknown hook action: {action}")));
+        }
+        let h = Hook {
+            id: new_id("hk"),
+            table_id: table_id.to_string(),
+            name: name.trim().to_string(),
+            event: event.to_string(),
+            action: action.to_string(),
+            config: config_or_empty(config),
+            enabled,
+            created_at: now_ms(),
+        };
+        self.conn.execute(
+            "INSERT INTO bitable_hooks(id, table_id, name, event, action, config, enabled, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![h.id, h.table_id, h.name, h.event, h.action, h.config.to_string(), if h.enabled { 1 } else { 0 }, h.created_at],
+        )?;
+        Ok(h)
+    }
+
+    pub fn update_hook(&self, id: &str, name: Option<&str>, event: Option<&str>, action: Option<&str>, config: Option<Value>, enabled: Option<bool>) -> Result<Hook, ApiError> {
+        let old = self.get_hook(id)?.ok_or_else(|| ApiError::not_found(format!("hook {id} not found")))?;
+        let next = Hook {
+            id: old.id.clone(),
+            table_id: old.table_id.clone(),
+            name: name.map(|s| s.trim().to_string()).unwrap_or(old.name.clone()),
+            event: event.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or(old.event.clone()),
+            action: action.map(|s| s.to_string()).unwrap_or(old.action.clone()),
+            config: config.map(config_or_empty).unwrap_or(old.config.clone()),
+            enabled: enabled.unwrap_or(old.enabled),
+            created_at: old.created_at,
+        };
+        if !["ws", "webhook"].contains(&next.action.as_str()) {
+            return Err(ApiError::bad_request(format!("unknown hook action: {}", next.action)));
+        }
+        self.conn.execute(
+            "UPDATE bitable_hooks SET name = ?1, event = ?2, action = ?3, config = ?4, enabled = ?5 WHERE id = ?6",
+            params![next.name, next.event, next.action, next.config.to_string(), if next.enabled { 1 } else { 0 }, next.id],
+        )?;
+        Ok(next)
+    }
+
+    pub fn delete_hook(&self, id: &str) -> Result<(), ApiError> {
+        if self.get_hook(id)?.is_none() {
+            return Err(ApiError::not_found(format!("hook {id} not found")));
+        }
+        self.conn.execute("DELETE FROM bitable_hook_deliveries WHERE hook_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM bitable_hooks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    fn row_to_delivery(r: &Row) -> rusqlite::Result<HookDelivery> {
+        let payload: String = r.get(4)?;
+        Ok(HookDelivery {
+            id: r.get(0)?,
+            hook_id: r.get(1)?,
+            table_id: r.get(2)?,
+            event: r.get(3)?,
+            payload: serde_json::from_str(&payload).unwrap_or_else(|_| json!({})),
+            status: r.get(5)?,
+            attempts: r.get(6)?,
+            created_at: r.get(7)?,
+            delivered_at: r.get(8)?,
+        })
+    }
+
+    pub fn list_deliveries(&self, hook_id: &str) -> Result<Vec<HookDelivery>, ApiError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, hook_id, table_id, event, payload, status, attempts, created_at, delivered_at FROM bitable_hook_deliveries WHERE hook_id = ?1 ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([hook_id], Self::row_to_delivery)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn ack_delivery(&self, id: i64) -> Result<HookDelivery, ApiError> {
+        let ts = now_ms();
+        let changed = self.conn.execute(
+            "UPDATE bitable_hook_deliveries SET status = 'delivered', attempts = attempts + 1, delivered_at = ?1 WHERE id = ?2",
+            params![ts, id],
+        )?;
+        if changed == 0 {
+            return Err(ApiError::not_found(format!("delivery {id} not found")));
+        }
+        self.conn
+            .query_row(
+                "SELECT id, hook_id, table_id, event, payload, status, attempts, created_at, delivered_at FROM bitable_hook_deliveries WHERE id = ?1",
+                [id],
+                Self::row_to_delivery,
+            )
+            .map_err(ApiError::from)
+    }
+
+    /// Find enabled hooks matching `event`, insert one delivery row per hook,
+    /// and return `(hook, delivery)` pairs so the caller can fan out `ws` hooks.
+    pub fn dispatch_hooks(&self, table_id: &str, event: &str, payload: &Value) -> Result<Vec<(Hook, HookDelivery)>, ApiError> {
+        let hooks = self.list_hooks(table_id)?;
+        let mut fired = Vec::new();
+        let ts = now_ms();
+        for h in hooks.into_iter().filter(|h| h.enabled && (h.event == "*" || h.event == event)) {
+            let status = if h.action == "ws" { "delivered" } else { "queued" };
+            let delivered_at = if status == "delivered" { Some(ts) } else { None };
+            let payload_text = json!({ "event": event, "tableId": table_id, "data": payload }).to_string();
+            self.conn.execute(
+                "INSERT INTO bitable_hook_deliveries(hook_id, table_id, event, payload, status, attempts, created_at, delivered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![h.id, table_id, event, payload_text, status, if status == "delivered" { 1 } else { 0 }, ts, delivered_at],
+            )?;
+            let id = self.conn.last_insert_rowid();
+            fired.push((
+                h,
+                HookDelivery {
+                    id,
+                    hook_id: String::new(),
+                    table_id: table_id.to_string(),
+                    event: event.to_string(),
+                    payload: serde_json::from_str(&payload_text).unwrap_or_else(|_| json!({})),
+                    status: status.to_string(),
+                    attempts: if status == "delivered" { 1 } else { 0 },
+                    created_at: ts,
+                    delivered_at,
+                },
+            ));
+            if let Some(last) = fired.last_mut() {
+                last.1.hook_id = last.0.id.clone();
+            }
+        }
+        Ok(fired)
+    }
+
     /* ----------------------------- CSV ----------------------------- */
 
     pub fn export_csv(&self, table_id: &str) -> Result<String, ApiError> {
         let fields = self.list_fields(table_id)?;
         let mut stmt = self.conn.prepare("SELECT id, table_id, values_json, version, created_by, updated_by, created_at, updated_at FROM bitable_records WHERE table_id = ?1 ORDER BY id")?;
-        let records: Vec<Record> = stmt.query_map([table_id], Self::row_to_record)?.collect::<Result<Vec<_>, _>>()?;
+        let mut records: Vec<Record> = stmt.query_map([table_id], Self::row_to_record)?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for rec in &mut records {
+            self.hydrate_record(rec);
+        }
         let mut out = String::new();
         out.push_str(&fields.iter().map(|f| csv_escape(&f.name)).collect::<Vec<_>>().join(","));
         out.push('\n');
@@ -770,6 +1112,93 @@ impl Store {
             count += 1;
         }
         Ok(count)
+    }
+}
+
+fn is_computed(field_type: &str) -> bool {
+    matches!(field_type, "formula" | "lookup" | "rollup")
+}
+
+fn config_or_empty(config: Value) -> Value {
+    if config.is_null() {
+        json!({})
+    } else {
+        config
+    }
+}
+
+fn opt_field_ref(options: &Value, keys: &[&str]) -> Option<String> {
+    for k in keys {
+        if let Some(v) = options.get(*k) {
+            if let Some(s) = v.as_str() {
+                if !s.is_empty() {
+                    return Some(s.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn record_ids_from_link(value: &Value) -> Vec<i64> {
+    let one = |v: &Value| -> Option<i64> {
+        match v {
+            Value::Number(n) => n.as_i64(),
+            Value::String(s) => s.trim().parse::<i64>().ok(),
+            Value::Object(o) => o
+                .get("id")
+                .or_else(|| o.get("recordId"))
+                .or_else(|| o.get("record_id"))
+                .and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))),
+            _ => None,
+        }
+    };
+    match value {
+        Value::Array(arr) => arr.iter().filter_map(one).collect(),
+        other => one(other).into_iter().collect(),
+    }
+}
+
+fn rollup_values(agg: &str, values: &[Value], link_count: usize, options: &Value) -> Value {
+    let nums: Vec<f64> = values
+        .iter()
+        .filter_map(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        })
+        .collect();
+    match agg {
+        "count" => json!(values.len()),
+        "countAll" | "count_all" => json!(link_count),
+        "avg" | "average" => {
+            if nums.is_empty() {
+                Value::Null
+            } else {
+                let avg = nums.iter().sum::<f64>() / nums.len() as f64;
+                if avg.fract() == 0.0 { json!(avg as i64) } else { json!(avg) }
+            }
+        }
+        "min" => nums.into_iter().reduce(f64::min).map(|n| if n.fract() == 0.0 { json!(n as i64) } else { json!(n) }).unwrap_or(Value::Null),
+        "max" => nums.into_iter().reduce(f64::max).map(|n| if n.fract() == 0.0 { json!(n as i64) } else { json!(n) }).unwrap_or(Value::Null),
+        "concat" => {
+            let sep = options.get("separator").and_then(|v| v.as_str()).unwrap_or(", ");
+            let text = values
+                .iter()
+                .map(|v| match v {
+                    Value::String(s) => s.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(sep);
+            Value::String(text)
+        }
+        "values" | "collect" => Value::Array(values.to_vec()),
+        _ => {
+            let sum: f64 = nums.iter().sum();
+            if sum.fract() == 0.0 { json!(sum as i64) } else { json!(sum) }
+        }
     }
 }
 
