@@ -106,10 +106,8 @@ export type XlsxEditorProps = {
   /** 只读态（归档项目、文档阅读模式等）：禁止编辑/协同/保存，保留选择、滚动与查看。 */
   readonly readOnly?: boolean;
   readonly className?: string;
-  /** 显示工作簿工具条（新增/重命名/删除工作表、导出 xlsx） */
+  /** 独立编辑态：沿用 Eduhub 原版 UniverSheetsCorePreset 完整界面（header/toolbar/formulaBar/footer）；false 时仅用于文档内嵌预览 */
   readonly workbookTools?: boolean;
-  /** 导出 xlsx 的默认文件名（不含扩展名） */
-  readonly fileName?: string;
 };
 
 /** 大表解析优先放到 Worker；不支持/失败/超时时回退主线程解析。 */
@@ -146,7 +144,7 @@ async function parseXlsxSnapshot(bytes: Uint8Array): Promise<UniverWorkbookSnaps
   return workbookToSnapshot(XLSX.read(bytes, { type: "array" }));
 }
 
-export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className, workbookTools = false, fileName }: XlsxEditorProps) {
+export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className, workbookTools = false }: XlsxEditorProps) {
   const containerId = useRef(`${CONTAINER_PREFIX}${Date.now()}_${containerSeq++}`);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const univerApiRef = useRef<any>(null);
@@ -201,20 +199,19 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         }
 
         const neutralTheme = neutralUniverTheme(defaultTheme);
-        const { univer, univerAPI } = createUniver({
-          locale: LocaleType.ZH_CN,
-          locales: { [LocaleType.ZH_CN]: UniverPresetLocale },
-          theme: neutralTheme,
-          presets: [
-            UniverSheetsCorePresetMod.UniverSheetsCorePreset({
+        // 独立表格页与 Eduhub 原版 KnowledgeXlsxUniverEditor 一致：直接使用
+        // UniverSheetsCorePreset 默认完整界面（header/toolbar/formulaBar/footer），
+        // 不再自绘顶部操作栏；文档内嵌 xlsx 块仍是「预览态」无 chrome。
+        const presetOptions = workbookTools
+          ? { container: containerId.current }
+          : {
               container: containerId.current,
               // 预览态(1005 owner 定调):嵌入块是"看"的不是"编辑页"——去掉
-              // 顶部功能带/格式工具栏/公式栏/底部页签条,只留表格网格本体。
-              // 编辑仍可用(双击单元格),但不再摆出完整编辑器外观。
+              // 顶部功能带/格式工具栏/公式栏,只留表格网格本体与底部工作表页签。
               header: false,
               toolbar: false,
               formulaBar: false,
-              // 底部**保留工作表页签**(多 sheet 必须能切换);只关缩放条与
+              // 底部保留工作表页签(多 sheet 必须能切换);只关缩放条与
               // 统计栏,并去掉「加表」按钮(预览态不新增表)
               footer: {
                 sheetBar: true,
@@ -223,8 +220,12 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
                 menus: false,
                 addSheetButtonConfig: { show: false },
               },
-            }),
-          ],
+            };
+        const { univer, univerAPI } = createUniver({
+          locale: LocaleType.ZH_CN,
+          locales: { [LocaleType.ZH_CN]: UniverPresetLocale },
+          theme: neutralTheme,
+          presets: [UniverSheetsCorePresetMod.UniverSheetsCorePreset(presetOptions)],
         });
         if (disposed) {
           univerAPI.dispose();
@@ -425,7 +426,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
       univerApiRef.current = null;
       commandServiceRef.current = null;
     };
-  }, [initialBytes]);
+  }, [initialBytes, workbookTools]);
 
   const handleSave = async (manual = false) => {
     const apiRef = univerApiRef.current;
@@ -605,80 +606,8 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
     });
   }, [onReady]);
 
-  const runWorkbookOp = (op: "add" | "rename" | "delete" | "export") => {
-    const apiRef = univerApiRef.current;
-    if (!apiRef) return;
-    try {
-      if (op === "export") {
-        void (async () => {
-          const wb = apiRef.getActiveWorkbook?.();
-          const snapshot = wb?.save?.() as UniverWorkbookSnapshot | undefined;
-          if (!snapshot) return;
-          const bytes = await snapshotToXlsxBytes(snapshot);
-          const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `${(fileName || "工作簿").replace(/\.xlsx$/i, "")}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        })();
-        return;
-      }
-      if (readOnlyRef.current) return;
-      const wb = apiRef.getActiveWorkbook?.();
-      if (!wb) return;
-      if (op === "add") {
-        const sheets = wb.getSheets?.() || [];
-        const existing = new Set<string>(sheets.map((s: any) => String(s.getSheetName?.() || "")));
-        let i = sheets.length + 1;
-        while (existing.has(`Sheet${i}`)) i += 1;
-        const sheet = wb.insertSheet(`Sheet${i}`);
-        sheet?.activate?.();
-        scheduleAutoSaveRef.current?.();
-      } else if (op === "rename") {
-        const sheet = wb.getActiveSheet?.();
-        if (!sheet) return;
-        const current = String(sheet.getSheetName?.() || "");
-        const next = window.prompt("重命名工作表", current);
-        if (next == null || next.trim() === current) return;
-        const trimmed = next.trim();
-        if (!trimmed) { setSaveNote("工作表名称不能为空"); return; }
-        if (trimmed.length > 31) { setSaveNote("工作表名称不能超过 31 个字符"); return; }
-        if (/[\\/?*\[\]:]/.test(trimmed)) { setSaveNote("工作表名称不能包含 \\ / ? * [ ] :"); return; }
-        const dup = (wb.getSheets?.() || []).some((s: any) => s !== sheet && s.getSheetName?.() === trimmed);
-        if (dup) { setSaveNote("已存在同名工作表"); return; }
-        sheet.setName(trimmed);
-        scheduleAutoSaveRef.current?.();
-      } else if (op === "delete") {
-        const sheets = wb.getSheets?.() || [];
-        if (sheets.length <= 1) { setSaveNote("至少保留一张工作表"); return; }
-        const sheet = wb.getActiveSheet?.();
-        if (!sheet) return;
-        wb.deleteSheet(sheet);
-        scheduleAutoSaveRef.current?.();
-      }
-    } catch (err) {
-      setSaveNote(`操作失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
   return (
     <div className={`cf-xlsx${className ? ` ${className}` : ""}`}>
-      {workbookTools ? (
-        <div className="cf-xlsx__toolbar" role="toolbar" aria-label="工作表操作">
-          {!readOnly ? (
-            <>
-              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("add")} title="新增工作表">新增工作表</button>
-              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("rename")} title="重命名当前工作表">重命名</button>
-              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("delete")} title="删除当前工作表（至少保留一张）">删除工作表</button>
-            </>
-          ) : null}
-          <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("export")} title="导出为 .xlsx">导出 xlsx</button>
-        </div>
-      ) : null}
       <div className="cf-xlsx__stage">
       {booting ? (
         <div className="cf-xlsx__overlay">

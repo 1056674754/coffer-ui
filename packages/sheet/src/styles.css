@@ -9,29 +9,40 @@
   display: flex;
   flex-direction: column;
 }
-.cf-xlsx__toolbar {
-  align-items: center;
-  background: var(--cf-surface, #181818);
-  border-bottom: 1px solid var(--cf-line, #2e2e2e);
-  display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
-  padding: 6px 10px;
-}
-.cf-xlsx__tool {
-  background: transparent;
-  border: 1px solid var(--cf-line, #2e2e2e);
-  border-radius: 6px;
-  color: var(--cf-text, #f0f0f0);
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  padding: 6px 10px;
-}
-.cf-xlsx__tool:hover {
-  background: var(--cf-hover, rgb(255 255 255 / 8%));
-}
 .cf-xlsx__stage { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; }
+/* 底部工作表栏：参照 WPS，让「＋」排在工作表标签之后；去掉用处不大的工作表列表菜单入口 */
+.cf-xlsx footer [data-slot="dropdown-menu-trigger"] {
+  display: none !important;
+}
+.cf-xlsx footer section > div:first-child {
+  align-items: center;
+}
+.cf-xlsx footer section > div:first-child > div:first-child {
+  margin-left: 2px;
+  order: 2;
+}
+.cf-xlsx footer section > div:first-child > div:nth-child(2) {
+  max-width: calc(100% - 40px);
+  order: 1;
+}
+/* Coffer 主壳全局 svg { stroke: currentColor; stroke-width: 1.7 } 会漏进 Univer 图标，
+   让只靠 fill 的实心图标额外多描一圈 1.7px 边（格式刷、fx、字号、单元格颜色、文本旋转、合并单元格等），
+   在深色底上比原生线性图标明显更肥。这里只在无根级 stroke 的图标 SVG 上复位继承描边，
+   子元素自己声明的 stroke 图标不受影响。 */
+.cf-xlsx svg.univerjs-icon:not([stroke]) {
+  stroke: none;
+}
+/* 这几个图标本身是实心字形，去泄漏后笔画仍比旁边线性工具/正常文字略重；保持原图形，按 88% 做光学收小 */
+.cf-xlsx svg.univerjs-icon-brush-icon,
+.cf-xlsx svg.univerjs-icon-fx-icon,
+.cf-xlsx svg.univerjs-icon-font-size-increase-icon,
+.cf-xlsx svg.univerjs-icon-font-size-reduce-icon,
+.cf-xlsx svg.univerjs-icon-no-rotation-icon,
+.cf-xlsx svg.univerjs-icon-merge-all-icon,
+.cf-xlsx svg.univerjs-icon-paint-bucket-double-icon {
+  transform: scale(0.88);
+  transform-origin: 50% 50%;
+}
 .cf-xlsx__canvas { width: 100%; height: 100%; min-height: inherit; }
 .cf-xlsx__overlay {
   position: absolute;

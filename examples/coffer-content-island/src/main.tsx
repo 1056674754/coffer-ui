@@ -710,7 +710,6 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
           initialBytes={bytes}
           readOnly={readOnly}
           workbookTools={workbookTools && !readOnly}
-          fileName={item.title || "工作簿"}
           onLocalMutations={(muts) => { if (!readOnly) clientRef.current?.submit(muts); }}
           onReady={onEditorReady}
           onSave={saveBlob}
