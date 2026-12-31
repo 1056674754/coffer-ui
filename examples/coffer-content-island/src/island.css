@@ -117,3 +117,6 @@
 .cfcx-slides > * { flex: 1; min-width: 0; min-height: 0; }
 .cfcx-bitable { flex: 1; min-height: 0; position: relative; display: flex; }
 .cfcx-bitable > * { flex: 1; min-width: 0; min-height: 0; }
+
+/* 宿主标签页模式：精简外壳，只保留内容本体，错误信息以细行提示 */
+.cfcx-inline-err { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07)); font-size: 12px; }
