@@ -47,6 +47,8 @@ export interface MountOptions {
   userName?: string;
   /** 深链聚焦的内容节点 id（白板 doc 卡进入内容中心时选中对应文档） */
   initialItemId?: number;
+  /** 只渲染右侧编辑区（内容列表由宿主侧栏提供） */
+  hideSidebar?: boolean;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -328,7 +330,7 @@ function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean;
 /* ---------------- 工作区 ---------------- */
 function ContentWorkspace(props: { opts: MountOptions }) {
   const { opts } = props;
-  const { projectId: pid, archived = false, userName = "" } = opts;
+  const { projectId: pid, archived = false, userName = "", hideSidebar = false } = opts;
   const [items, setItems] = useState<ContentItem[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [docsPort, setDocsPort] = useState<number>(8732);
@@ -403,7 +405,8 @@ function ContentWorkspace(props: { opts: MountOptions }) {
   };
 
   return (
-    <div className="cfcx-root">
+    <div className={`cfcx-root${hideSidebar ? " cfcx-root--solo" : ""}`}>
+      {hideSidebar ? null : (
       <aside className="cfcx-side">
         <div className="cfcx-side-top">
           <span className="cfcx-side-title">内容</span>
@@ -438,6 +441,7 @@ function ContentWorkspace(props: { opts: MountOptions }) {
           ))}
         </ul>
       </aside>
+      )}
       <section className="cfcx-main">
         {!current ? (
           <div className="cfcx-empty cfcx-empty--big">
