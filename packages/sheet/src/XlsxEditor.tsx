@@ -16,175 +16,21 @@ import { ICommandService } from "@univerjs/core";
  * 在真正插入 Excel 块时才加载)。
  */
 
-type UniverCell = { v?: string | number | boolean; f?: string };
-type UniverSheetData = {
-  name?: string;
-  rowCount?: number;
-  columnCount?: number;
-  cellData?: Record<number, Record<number, UniverCell>>;
-  /** 见 SHEET_RENDER_DEFAULTS 注释——Univer 1.0.2 渲染必需字段 */
-  id?: string;
-  tabColor?: string;
-  hidden?: number;
-  freeze?: unknown;
-  zoomRatio?: number;
-  scrollTop?: number;
-  scrollLeft?: number;
-  defaultColumnWidth?: number;
-  defaultRowHeight?: number;
-  mergeData?: unknown;
-  rowData?: unknown;
-  columnData?: unknown;
-  rowHeader?: { width: number; hidden?: number };
-  columnHeader?: { height: number; hidden?: number };
-  showGridlines?: number;
-  rightToLeft?: number;
-};
-
-/**
- * Univer 1.0.2 渲染必需字段(2026-09-26 实锤,见记忆 univer-blank-canvas-rootcause):
- * 缺这些**不报错**但画布静默全白——模型正常(公式栏有值、页签在),画布却按
- * 「标头隐藏+格线关+零行高」绘制。必须按 IWorksheetData 徽全字段生成。
- */
-function sheetRenderDefaults(): Omit<UniverSheetData, "name" | "rowCount" | "columnCount" | "cellData"> {
-  return {
-    id: "",
-    tabColor: "",
-    hidden: 0,
-    freeze: { xSplit: 0, ySplit: 0, startRow: -1, startColumn: -1 },
-    zoomRatio: 1,
-    scrollTop: 0,
-    scrollLeft: 0,
-    defaultColumnWidth: 88,
-    defaultRowHeight: 24,
-    mergeData: [],
-    rowData: {},
-    columnData: {},
-    rowHeader: { width: 46 },
-    columnHeader: { height: 20 },
-    showGridlines: 1,
-    rightToLeft: 0,
-  };
-}
-type UniverWorkbookSnapshot = {
-  id?: string;
-  sheetOrder?: string[];
-  sheets: Record<string, UniverSheetData>;
-};
+import {
+  SHEET_MAX_COLS,
+  SHEET_MAX_ROWS,
+  sheetRenderDefaults,
+  snapshotToXlsxBytes,
+  workbookToSnapshot,
+  type UniverSheetData,
+  type UniverWorkbookSnapshot,
+} from "./workbookSnapshot";
+export { workbookToSnapshot, snapshotToXlsxBytes } from "./workbookSnapshot";
 
 const CONTAINER_PREFIX = "docs-univer-xlsx-";
-
-/** 与 Excel 一致的工作表上限：行号/列标始终可继续延伸，不会停在 20×10 还要留一大块空白 */
-const SHEET_MAX_ROWS = 1_048_576;
-const SHEET_MAX_COLS = 16_384;
 let containerSeq = 0;
 
-function decodeAddr(addr: string) {
-  const m = /^([A-Z]+)(\d+)$/.exec(addr) || ["", "A", "1"];
-  let c = 0;
-  for (const ch of m[1]) c = c * 26 + (ch.charCodeAt(0) - 64);
-  return { r: Number(m[2]) - 1, c: c - 1 };
-}
-function XLSX_decodeRange(ref: string) {
-  const [s, e] = ref.split(":");
-  return { s: decodeAddr(s), e: decodeAddr(e || s) };
-}
-function encodeCol(c: number) {
-  let s = "";
-  c += 1;
-  while (c > 0) {
-    const m = (c - 1) % 26;
-    s = String.fromCharCode(65 + m) + s;
-    c = Math.floor((c - m) / 26);
-  }
-  return s;
-}
-function XLSX_encodeCell(r: number, c: number) {
-  return `${encodeCol(c)}${r + 1}`;
-}
-
-/** SheetJS workbook → Univer snapshot(值+公式;样式不在本批保真范围) */
-export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook): UniverWorkbookSnapshot {
-  const sheets: Record<string, UniverSheetData> = {};
-  const sheetOrder: string[] = [];
-  book.SheetNames.forEach((name, index) => {
-    const ws = book.Sheets[name];
-    const ref = ws?.["!ref"] || "A1";
-    const range = XLSX_decodeRange(ref);
-    const cellData: Record<number, Record<number, UniverCell>> = {};
-    for (let r = range.s.r; r <= range.e.r; r++) {
-      for (let c = range.s.c; c <= range.e.c; c++) {
-        const addr = XLSX_encodeCell(r, c);
-        const cell = ws?.[addr] as { v?: string | number | boolean; f?: string } | undefined;
-        if (!cell || cell.v === undefined || String(addr).startsWith("!")) continue;
-        const entry: UniverCell = {};
-        if (cell.f) entry.f = cell.f;
-        if (cell.v !== undefined) entry.v = cell.v;
-        if (Object.keys(entry).length) (cellData[r] ||= {})[c] = entry;
-      }
-    }
-    const id = `sheet-${index}`;
-    sheetOrder.push(id);
-    sheets[id] = {
-      ...sheetRenderDefaults(),
-      id,
-      name,
-      rowCount: Math.max(range.e.r + 2, SHEET_MAX_ROWS),
-      columnCount: Math.max(range.e.c + 2, SHEET_MAX_COLS),
-      cellData,
-    };
-  });
-  return { sheetOrder, sheets };
-}
-
-/** Univer snapshot → xlsx 字节(SheetJS 写出;Excel 打开时重算公式) */
-export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot): Promise<ArrayBuffer> {
-  const XLSX = await import("@e965/xlsx");
-  const book = XLSX.utils.book_new();
-  const order = snapshot.sheetOrder?.length ? snapshot.sheetOrder : Object.keys(snapshot.sheets);
-  order.forEach((sheetId, index) => {
-    const sheet = snapshot.sheets[sheetId];
-    if (!sheet) return;
-    const rows: Array<Array<string | number | boolean | null>> = [];
-    const formulaCells: Array<{ r: number; c: number; f: string }> = [];
-    const cellData = sheet.cellData || {};
-    const rowIds = Object.keys(cellData).map(Number).sort((a, b) => a - b);
-    const maxRow = rowIds.length ? rowIds[rowIds.length - 1] + 1 : 1;
-    let maxCol = 1;
-    for (const r of rowIds) {
-      rows[r] = [];
-      const colIds = Object.keys(cellData[r]).map(Number).sort((a, b) => a - b);
-      maxCol = Math.max(maxCol, (colIds[colIds.length - 1] ?? 0) + 1);
-      for (const c of colIds) {
-        const cell = cellData[r][c];
-        if (!cell) continue;
-        if (cell.f) {
-          rows[r][c] = null;
-          formulaCells.push({ r, c, f: cell.f });
-        } else {
-          rows[r][c] = (cell.v ?? null) as string | number | boolean | null;
-        }
-      }
-    }
-    for (let r = 0; r < Math.max(maxRow, rows.length); r++) {
-      if (!rows[r]) rows[r] = [];
-      for (let c = 0; c < maxCol; c++) if (rows[r][c] === undefined) rows[r][c] = null;
-    }
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    for (const fc of formulaCells) {
-      const addr = XLSX_encodeCell(fc.r, fc.c);
-      ws[addr] = { ...(ws[addr] || { t: "n" }), f: fc.f };
-    }
-    XLSX.utils.book_append_sheet(book, ws, sheet.name || `Sheet${index + 1}`);
-  });
-  return XLSX.write(book, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
-}
-
-/**
- * 读 sheet 区块的实际背景亮度判断 Univer 当前呈现明暗——移植自 portal 主线
- * (2026-09-26 实锤)。画布本体透明(白底来自 CSS),不能采画布像素;必须读
- * section[class*="dark:"] 的真实背景色。
- */
+/** 与 Excel 一致的工作表上限：行号/列标始终可继续延伸，不会停在 20×10 还要留一大块空白 */
 function uiIsDark(containerId: string): boolean {
   try {
     const root = document.getElementById(containerId);
@@ -206,6 +52,12 @@ export type XlsxEditorHandle = {
   toXlsxBytes: () => Promise<ArrayBuffer | null>;
   /** 应用来自协同对端的 mutation 序列（fromCollab，不回声给本地监听器） */
   applyRemoteMutations: (mutations: readonly XlsxEditorMutation[]) => Promise<void>;
+  /** 新增工作表，返回新表名 */
+  addSheet: (name?: string) => string | null;
+  /** 重命名当前（或指定）工作表，返回错误文案或 null */
+  renameSheet: (name: string, sheetId?: string) => string | null;
+  /** 删除当前（或指定）工作表，至少保留一张 */
+  deleteSheet: (sheetId?: string) => string | null;
 };
 
 export type XlsxEditorProps = {
@@ -219,9 +71,47 @@ export type XlsxEditorProps = {
   /** 只读态（归档项目、文档阅读模式等）：禁止编辑/协同/保存，保留选择、滚动与查看。 */
   readonly readOnly?: boolean;
   readonly className?: string;
+  /** 显示工作簿工具条（新增/重命名/删除工作表、导出 xlsx） */
+  readonly workbookTools?: boolean;
+  /** 导出 xlsx 的默认文件名（不含扩展名） */
+  readonly fileName?: string;
 };
 
-export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className }: XlsxEditorProps) {
+/** 大表解析优先放到 Worker；不支持/失败/超时时回退主线程解析。 */
+async function parseXlsxSnapshot(bytes: Uint8Array): Promise<UniverWorkbookSnapshot> {
+  if (typeof Worker !== "undefined") {
+    try {
+      const snapshot = await new Promise<UniverWorkbookSnapshot>((resolve, reject) => {
+        const worker = new Worker("/coffer-ui/chunks/xlsx-parse-worker.js");
+        const timer = window.setTimeout(() => {
+          worker.terminate();
+          reject(new Error("xlsx worker timeout"));
+        }, 20000);
+        worker.onmessage = (ev: MessageEvent) => {
+          window.clearTimeout(timer);
+          worker.terminate();
+          const data = ev.data || {};
+          if (data.error) reject(new Error(String(data.error)));
+          else resolve(data.snapshot as UniverWorkbookSnapshot);
+        };
+        worker.onerror = (ev) => {
+          window.clearTimeout(timer);
+          worker.terminate();
+          reject(new Error(ev.message || "xlsx worker failed"));
+        };
+        const copy = bytes.slice().buffer;
+        worker.postMessage({ buffer: copy }, [copy]);
+      });
+      if (snapshot && snapshot.sheets) return snapshot;
+    } catch {
+      /* 回退主线程 */
+    }
+  }
+  const XLSX = await import("@e965/xlsx");
+  return workbookToSnapshot(XLSX.read(bytes, { type: "array" }));
+}
+
+export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className, workbookTools = false, fileName }: XlsxEditorProps) {
   const containerId = useRef(`${CONTAINER_PREFIX}${Date.now()}_${containerSeq++}`);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const univerApiRef = useRef<any>(null);
@@ -246,18 +136,16 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
       setBooting(true);
       setBootError("");
       try {
-        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, XLSX, { IRenderManagerService }] = await Promise.all([
+        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, { IRenderManagerService }] = await Promise.all([
           import("@univerjs/presets"),
           import("@univerjs/preset-sheets-core"),
-          import("@e965/xlsx"),
           import("@univerjs/engine-render"),
         ]);
         const UniverPresetLocale = (await import("@univerjs/preset-sheets-core/locales/zh-CN")).default;
-        await import("@univerjs/preset-sheets-core/lib/index.css");
         if (disposed) return;
 
         const snapshot = initialBytes
-          ? workbookToSnapshot(XLSX.read(initialBytes, { type: "array" }))
+          ? await parseXlsxSnapshot(initialBytes)
           : {
               sheetOrder: ["sheet-0"],
               sheets: {
@@ -607,6 +495,60 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         const snapshot = workbook?.save?.() as UniverWorkbookSnapshot | undefined;
         return snapshot ? snapshotToXlsxBytes(snapshot) : null;
       },
+      addSheet: (name) => {
+        const wb = univerApiRef.current?.getActiveWorkbook?.();
+        if (!wb) return null;
+        const existing = new Set<string>((wb.getSheets?.() || []).map((s: any) => String(s.getSheetName?.() || "")));
+        let next = (name || "").trim();
+        if (!next) {
+          let i = existing.size + 1;
+          while (existing.has(`Sheet${i}`)) i += 1;
+          next = `Sheet${i}`;
+        }
+        if (existing.has(next)) return null;
+        try {
+          const sheet = wb.insertSheet(next);
+          if (sheet?.activate) sheet.activate();
+          scheduleAutoSaveRef.current?.();
+          return next;
+        } catch {
+          return null;
+        }
+      },
+      renameSheet: (name, sheetId) => {
+        const wb = univerApiRef.current?.getActiveWorkbook?.();
+        if (!wb) return "表格尚未就绪";
+        const next = name.trim();
+        if (!next) return "工作表名称不能为空";
+        if (next.length > 31) return "工作表名称不能超过 31 个字符";
+        if (/[\\/?*\[\]:]/.test(next)) return "工作表名称不能包含 \\ / ? * [ ] :";
+        const sheets = wb.getSheets?.() || [];
+        const target = sheetId ? sheets.find((s: any) => s.getSheetId?.() === sheetId) : wb.getActiveSheet?.();
+        if (!target) return "未找到工作表";
+        if (sheets.some((s: any) => s !== target && s.getSheetName?.() === next)) return "已存在同名工作表";
+        try {
+          target.setName(next);
+          scheduleAutoSaveRef.current?.();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : "重命名失败";
+        }
+      },
+      deleteSheet: (sheetId) => {
+        const wb = univerApiRef.current?.getActiveWorkbook?.();
+        if (!wb) return "表格尚未就绪";
+        const sheets = wb.getSheets?.() || [];
+        if (sheets.length <= 1) return "至少保留一张工作表";
+        const target = sheetId ? sheets.find((s: any) => s.getSheetId?.() === sheetId) : wb.getActiveSheet?.();
+        if (!target) return "未找到工作表";
+        try {
+          wb.deleteSheet(target);
+          scheduleAutoSaveRef.current?.();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : "删除工作表失败";
+        }
+      },
       applyRemoteMutations: async (mutations) => {
         const cmd = commandServiceRef.current;
         if (!cmd) return;
@@ -626,8 +568,80 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
     });
   }, [onReady]);
 
+  const runWorkbookOp = (op: "add" | "rename" | "delete" | "export") => {
+    const apiRef = univerApiRef.current;
+    if (!apiRef) return;
+    try {
+      if (op === "export") {
+        void (async () => {
+          const wb = apiRef.getActiveWorkbook?.();
+          const snapshot = wb?.save?.() as UniverWorkbookSnapshot | undefined;
+          if (!snapshot) return;
+          const bytes = await snapshotToXlsxBytes(snapshot);
+          const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `${(fileName || "工作簿").replace(/\.xlsx$/i, "")}.xlsx`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        })();
+        return;
+      }
+      if (readOnlyRef.current) return;
+      const wb = apiRef.getActiveWorkbook?.();
+      if (!wb) return;
+      if (op === "add") {
+        const sheets = wb.getSheets?.() || [];
+        const existing = new Set<string>(sheets.map((s: any) => String(s.getSheetName?.() || "")));
+        let i = sheets.length + 1;
+        while (existing.has(`Sheet${i}`)) i += 1;
+        const sheet = wb.insertSheet(`Sheet${i}`);
+        sheet?.activate?.();
+        scheduleAutoSaveRef.current?.();
+      } else if (op === "rename") {
+        const sheet = wb.getActiveSheet?.();
+        if (!sheet) return;
+        const current = String(sheet.getSheetName?.() || "");
+        const next = window.prompt("重命名工作表", current);
+        if (next == null || next.trim() === current) return;
+        const trimmed = next.trim();
+        if (!trimmed) { setSaveNote("工作表名称不能为空"); return; }
+        if (trimmed.length > 31) { setSaveNote("工作表名称不能超过 31 个字符"); return; }
+        if (/[\\/?*\[\]:]/.test(trimmed)) { setSaveNote("工作表名称不能包含 \\ / ? * [ ] :"); return; }
+        const dup = (wb.getSheets?.() || []).some((s: any) => s !== sheet && s.getSheetName?.() === trimmed);
+        if (dup) { setSaveNote("已存在同名工作表"); return; }
+        sheet.setName(trimmed);
+        scheduleAutoSaveRef.current?.();
+      } else if (op === "delete") {
+        const sheets = wb.getSheets?.() || [];
+        if (sheets.length <= 1) { setSaveNote("至少保留一张工作表"); return; }
+        const sheet = wb.getActiveSheet?.();
+        if (!sheet) return;
+        wb.deleteSheet(sheet);
+        scheduleAutoSaveRef.current?.();
+      }
+    } catch (err) {
+      setSaveNote(`操作失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   return (
     <div className={`cf-xlsx${className ? ` ${className}` : ""}`}>
+      {workbookTools ? (
+        <div className="cf-xlsx__toolbar" role="toolbar" aria-label="工作表操作">
+          {!readOnly ? (
+            <>
+              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("add")} title="新增工作表">新增工作表</button>
+              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("rename")} title="重命名当前工作表">重命名</button>
+              <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("delete")} title="删除当前工作表（至少保留一张）">删除工作表</button>
+            </>
+          ) : null}
+          <button className="cf-xlsx__tool" type="button" onClick={() => runWorkbookOp("export")} title="导出为 .xlsx">导出 xlsx</button>
+        </div>
+      ) : null}
       <div className="cf-xlsx__stage">
       {booting ? (
         <div className="cf-xlsx__overlay">

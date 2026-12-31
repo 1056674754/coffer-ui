@@ -1,5 +1,3 @@
-@import "katex/dist/katex.min.css";
-
 .docs-workspace {
   --docs-bg: #181818;
   --docs-panel: #252525;
@@ -826,6 +824,62 @@
   border: var(--docs-stroke) solid var(--docs-line);
   border-radius: var(--docs-radius-xl);
   overflow: hidden;
+  position: relative;
+}
+.docs-embed-shell--maximized {
+  background: var(--docs-canvas, var(--docs-bg));
+  border-radius: var(--docs-radius-lg);
+  box-shadow: var(--docs-shadow);
+  display: flex;
+  flex-direction: column;
+  inset: 24px;
+  position: fixed;
+  z-index: 220;
+}
+.docs-embed-shell--maximized .docs-embed__body {
+  flex: 1 1 auto;
+  height: auto !important;
+  min-height: 0;
+}
+.docs-embed-shell--maximized .docs-embed-shell__footer {
+  flex: 0 0 auto;
+}
+.docs-embed-shell__resize {
+  bottom: 0;
+  cursor: ns-resize;
+  height: 8px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  z-index: 4;
+}
+.docs-embed-shell__resize::after {
+  background: var(--docs-line);
+  border-radius: 999px;
+  content: "";
+  height: 3px;
+  left: 50%;
+  opacity: 0;
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  transition: opacity var(--docs-motion-fast);
+  width: 36px;
+}
+.docs-embed-shell:hover .docs-embed-shell__resize::after,
+.docs-embed-shell__resize:active::after {
+  opacity: 1;
+}
+.docs-embed-shell__footer-name--link {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+.docs-embed-shell__footer-name--link:hover {
+  color: var(--docs-accent-text);
 }
 
 .docs-embed-shell__footer {

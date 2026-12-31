@@ -7,6 +7,46 @@
   min-height: 320px;
   background: var(--cf-bg, #0f1013);
   color: var(--cf-text, #e8eaee);
+  display: flex;
+  flex-direction: column;
+}
+.cf-slides__toolbar {
+  align-items: center;
+  background: var(--cf-surface, #17181c);
+  border-bottom: 1px solid var(--cf-line, #2a2c33);
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 6px 10px;
+}
+.cf-slides__stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+.cf-slides__stage > * {
+  height: 100%;
+}
+.cf-slides__tool {
+  background: transparent;
+  border: 1px solid var(--cf-line, #2a2c33);
+  border-radius: 6px;
+  color: var(--cf-text, #e8eaee);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 6px 10px;
+}
+.cf-slides__tool:hover {
+  background: var(--cf-hover, rgb(255 255 255 / 8%));
+}
+.cf-slides--loading,
+.cf-slides--error {
+  align-items: center;
+  display: flex;
+  font-size: 13px;
+  justify-content: center;
+  color: var(--cf-text-dim, #949aa6);
 }
 .cf-slides--loading,
 .cf-slides--error {

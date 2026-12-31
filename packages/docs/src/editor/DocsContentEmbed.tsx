@@ -18,6 +18,7 @@ type DocsEmbedElement = {
   readonly fileName?: unknown;
   readonly uploadId?: unknown;
   readonly uploadError?: unknown;
+  readonly embedHeight?: unknown;
   readonly children?: ReadonlyArray<{ readonly text?: string }>;
 };
 
@@ -97,6 +98,8 @@ export function DocsContentEmbed(props: PlateElementProps) {
   const [query, setQuery] = useState("");
   const [pickerError, setPickerError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const [draftHeight, setDraftHeight] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -140,6 +143,50 @@ export function DocsContentEmbed(props: PlateElementProps) {
   }, [editing, host, kind, meta.label, readOnly]);
 
   const embedPath = useCallback(() => editor.api.findPath(props.element), [editor, props.element]);
+
+  const persistedHeight = (() => {
+    const raw = element.embedHeight;
+    const n = typeof raw === "number" ? raw : Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.min(1200, Math.max(240, Math.round(n))) : 420;
+  })();
+  const shellHeight = draftHeight ?? persistedHeight;
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (readOnly || maximized) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startY = event.clientY;
+    const startHeight = shellHeight;
+    let next = startHeight;
+    const target = event.currentTarget;
+    try { target.setPointerCapture(event.pointerId); } catch { /* noop */ }
+    const onMove = (ev: PointerEvent) => {
+      next = Math.min(1200, Math.max(240, Math.round(startHeight - (ev.clientY - startY))));
+      setDraftHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setDraftHeight(null);
+      const path = embedPath();
+      if (path && next !== persistedHeight) editor.tf.setNodes({ embedHeight: next }, { at: path });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  useEffect(() => {
+    if (!maximized) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMaximized(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [maximized]);
 
   const refocusNextParagraph = (path: number[]) => {
     const lastIndex = path[path.length - 1] ?? 0;
@@ -367,9 +414,12 @@ export function DocsContentEmbed(props: PlateElementProps) {
 
   return (
     <PlateElement as="div" className={`docs-embed docs-embed--${kind}`} {...props}>
-      <div className="docs-embed-shell" contentEditable={false}>
+      <div className={`docs-embed-shell${maximized ? " docs-embed-shell--maximized" : ""}`} contentEditable={false}>
         {hostBody ? (
-          <div className={`docs-embed__body docs-embed__body--${kind}`}>{hostBody}</div>
+          <div
+            className={`docs-embed__body docs-embed__body--${kind}`}
+            style={maximized ? undefined : { height: `${shellHeight}px` }}
+          >{hostBody}</div>
         ) : (
           <div className="docs-embed__fallback">
             <span className="docs-embed__fallback-title">嵌入块 · {meta.label}</span>
@@ -380,7 +430,29 @@ export function DocsContentEmbed(props: PlateElementProps) {
           <span className="docs-embed-shell__footer-icon">
             <FileTypeIcon kind={meta.iconKind} label={meta.iconLabel} size={16} />
           </span>
-          <span className="docs-embed-shell__footer-name">{footerTitle}</span>
+          {host.openContent && itemId !== null ? (
+            <button
+              className="docs-embed-shell__footer-name docs-embed-shell__footer-name--link"
+              onClick={() => host.openContent?.(kind, itemId)}
+              onMouseDown={(event) => event.preventDefault()}
+              title={`打开${meta.label}`}
+              type="button"
+            >
+              {footerTitle}
+            </button>
+          ) : (
+            <span className="docs-embed-shell__footer-name">{footerTitle}</span>
+          )}
+          <button
+            aria-label={maximized ? "还原嵌入块" : "最大化嵌入块"}
+            className="docs-embed-shell__footer-open docs-embed__open"
+            onClick={() => setMaximized((v) => !v)}
+            onMouseDown={(event) => event.preventDefault()}
+            title={maximized ? "还原（Esc）" : "最大化"}
+            type="button"
+          >
+            <DocsIcon name={maximized ? "close" : "expand"} size="small" />
+          </button>
           {host.openContent && itemId !== null ? (
             <button
               aria-label={`打开${meta.label}`}
@@ -394,6 +466,15 @@ export function DocsContentEmbed(props: PlateElementProps) {
             </button>
           ) : null}
         </div>
+        {!readOnly && !maximized ? (
+          <div
+            aria-label="拖动调整嵌入块高度"
+            className="docs-embed-shell__resize"
+            onPointerDown={startResize}
+            role="separator"
+            title="拖动调整高度"
+          />
+        ) : null}
       </div>
       {!readOnly ? (
         <button

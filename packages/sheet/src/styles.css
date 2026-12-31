@@ -6,8 +6,32 @@
   min-height: 280px;
   background: var(--cf-bg, #0f1013);
   color: var(--cf-text, #e8eaee);
+  display: flex;
+  flex-direction: column;
 }
-.cf-xlsx__stage { position: relative; width: 100%; height: 100%; min-height: inherit; }
+.cf-xlsx__toolbar {
+  align-items: center;
+  background: var(--cf-surface, #17181c);
+  border-bottom: 1px solid var(--cf-line, #2a2c33);
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 6px 10px;
+}
+.cf-xlsx__tool {
+  background: transparent;
+  border: 1px solid var(--cf-line, #2a2c33);
+  border-radius: 6px;
+  color: var(--cf-text, #e8eaee);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 6px 10px;
+}
+.cf-xlsx__tool:hover {
+  background: var(--cf-hover, rgb(255 255 255 / 8%));
+}
+.cf-xlsx__stage { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; }
 .cf-xlsx__canvas { width: 100%; height: 100%; min-height: inherit; }
 .cf-xlsx__overlay {
   position: absolute;

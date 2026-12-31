@@ -4,15 +4,45 @@ import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 
 import "@coffer-ui/core/tokens.css";
-import "@coffer-ui/docs/styles.css";
 import "@coffer-ui/create/styles.css";
-import "@coffer-ui/slides/styles.css";
-import "@coffer-ui/sheet/styles.css";
-import "@coffer-ui/bitable/styles.css";
 import "./island.css";
 
 import type { DocsHostAdapter, DocsEmbedKind } from "@coffer-ui/docs";
 import { CreateMenu } from "@coffer-ui/create";
+
+// 样式按内容类型懒加载：首屏只加载基础 island.css（tokens + create + 壳样式），
+// 文档/表格/幻灯片/多维表格各自的大样式包在对应内容首次打开时再加载。
+const stylePromises = new Map<string, Promise<void>>();
+function ensureStyle(name: string): Promise<void> {
+  const key = `style-${name}`;
+  const existing = stylePromises.get(key);
+  if (existing) return existing;
+  const promise = new Promise<void>((resolve) => {
+    const id = `cofferUiStyle-${name}`;
+    let link = document.getElementById(id) as HTMLLinkElement | null;
+    if (link) {
+      if ((link as any).__loaded) { resolve(); return; }
+      link.addEventListener("load", () => resolve(), { once: true });
+      link.addEventListener("error", () => resolve(), { once: true });
+      return;
+    }
+    link = document.createElement("link");
+    link.id = id;
+    link.rel = "stylesheet";
+    link.href = `/coffer-ui/chunks/style-${name}.css`;
+    link.addEventListener("load", () => { (link as any).__loaded = true; resolve(); }, { once: true });
+    link.addEventListener("error", () => resolve(), { once: true });
+    document.head.appendChild(link);
+  });
+  stylePromises.set(key, promise);
+  return promise;
+}
+function ensureContentStyles(kind: "doc" | "sheet" | "slides" | "table"): Promise<void> {
+  if (kind === "doc") return Promise.all([ensureStyle("docs"), ensureStyle("katex")]).then(() => undefined);
+  if (kind === "sheet") return ensureStyle("sheet");
+  if (kind === "slides") return ensureStyle("slides");
+  return ensureStyle("bitable");
+}
 
 // 按内容类型懒加载：文档(Plate)、电子表格(Univer)、幻灯片(pptx-viewer)、多维表格分别打包为
 // 独立 chunk，只在对应类型的标签页/嵌入块挂载时才动态加载，避免打开任意内容都下载全部 20MB 依赖。
@@ -56,6 +86,8 @@ export interface PresenceInfo {
 export interface MountOptions {
   projectId: number;
   archived?: boolean;
+  /** 只读（归档项目或只读成员 viewer）；不传时兼容旧调用按 archived 处理 */
+  readOnly?: boolean;
   userName?: string;
   /** 深链聚焦的内容节点 id（白板 doc 卡进入内容中心时选中对应文档） */
   initialItemId?: number;
@@ -139,7 +171,7 @@ function DocPane(props: {
   const [DocsView, setDocsView] = useState<ComponentType<any> | null>(null);
   useEffect(() => {
     let alive = true;
-    import("@coffer-ui/docs").then((mod) => { if (alive) setDocsView(() => mod.DocsDocumentView); })
+    Promise.all([ensureContentStyles("doc"), import("@coffer-ui/docs")]).then(([, mod]) => { if (alive) setDocsView(() => mod.DocsDocumentView); })
       .catch((e) => { if (alive) setError(String((e as Error)?.message || e)); });
     return () => { alive = false; };
   }, []);
@@ -165,21 +197,57 @@ function DocPane(props: {
   // provider，导致连接反复断开重连并丢失在线成员 awareness。
   const onPresenceRef = useRef(onPresence);
   onPresenceRef.current = onPresence;
-  const remote = useMemo(
-    () => ({
-      wsUrl: docsWsUrl(docsPort),
-      docId: item.room,
-      token: "",
-      snapshot: null,
-      initialPlainText: null as string | null,
-      userName,
-      onPresenceChange: (others: string[], total: number) => onPresenceRef.current?.({ names: others, count: total }),
-      onDigestDue: (plainText: string) => {
-        void api(`/api/projects/${pid}/content/${item.id}/text`, { method: "PUT", body: JSON.stringify({ plaintext: plainText }) }).catch(() => {});
-      },
-    }),
-    [docsPort, item.id, item.room, pid, userName],
-  );
+  const [remote, setRemote] = useState<any | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setRemote(null);
+    setError("");
+    (async () => {
+      if (readOnly) {
+        // 只读成员 / 归档项目：不连文档协同 WS，直接拉取服务端 Yjs 快照以只读方式渲染。
+        const res = await fetch(`/api/projects/${pid}/content/${item.id}/yjs`, { credentials: "same-origin" });
+        if (!res.ok) {
+          let msg = `HTTP ${res.status}`;
+          try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* ignore */ }
+          throw new Error(msg);
+        }
+        let snapshot: Uint8Array | null = null;
+        if (res.status !== 204) {
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 0) snapshot = new Uint8Array(buf);
+        }
+        if (!alive) return;
+        setRemote({
+          wsUrl: "",
+          docId: item.room,
+          token: "",
+          snapshot,
+          snapshotOnly: true,
+          initialPlainText: null as string | null,
+          userName,
+          onPresenceChange: (others: string[], total: number) => onPresenceRef.current?.({ names: others, count: total }),
+        });
+        return;
+      }
+      // 可编辑成员：先向主服务领取绑定 room 的短期协同票据，再连文档协同 WS。
+      const ticket = await api<{ token: string }>(`/api/projects/${pid}/content/${item.id}/collab-ticket`, { method: "POST" });
+      if (!alive) return;
+      setRemote({
+        wsUrl: docsWsUrl(docsPort),
+        docId: item.room,
+        token: ticket.token,
+        snapshot: null,
+        snapshotOnly: false,
+        initialPlainText: null as string | null,
+        userName,
+        onPresenceChange: (others: string[], total: number) => onPresenceRef.current?.({ names: others, count: total }),
+        onDigestDue: (plainText: string) => {
+          void api(`/api/projects/${pid}/content/${item.id}/text`, { method: "PUT", body: JSON.stringify({ plaintext: plainText }) }).catch(() => {});
+        },
+      });
+    })().catch((e) => { if (alive) setError(String((e as Error)?.message || e)); });
+    return () => { alive = false; };
+  }, [docsPort, item.id, item.room, pid, readOnly, userName]);
 
   const commitTitle = useCallback(
     async (raw?: string) => {
@@ -311,7 +379,7 @@ function DocPane(props: {
     <div className="cfcx-doc-pane">
       {error ? <div className="cfcx-inline-err" role="alert">{error}</div> : null}
       <div className="cfcx-doc-view">
-        {DocsView ? (
+        {DocsView && remote ? (
           <DocsView
             canDeleteDocument={!readOnly && !!onDeleteContent}
             documentId={item.room}
@@ -416,21 +484,24 @@ function DocEmbedContent(props: { pid: number; kind: DocsEmbedKind; itemId: numb
   );
 }
 
-type SheetPaneProps = { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void };
+type SheetPaneProps = { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; workbookTools?: boolean; onPresence?: (info: PresenceInfo) => void };
 function SheetPane(props: SheetPaneProps) {
   const [mod, setMod] = useState<SheetModule | null>(null);
   useEffect(() => {
     let alive = true;
-    import("@coffer-ui/sheet").then((m) => { if (alive) setMod(m); });
+    ensureContentStyles("sheet").then(() => import("@coffer-ui/sheet")).then((m) => { if (alive) setMod(m); });
     return () => { alive = false; };
   }, []);
   if (!mod) return <div className="cfcx-loading">正在加载电子表格组件…</div>;
   return <SheetPaneInner {...props} mod={mod} />;
 }
 function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
-  const { pid, item, readOnly, userName, hideChrome = false, onPresence, mod } = props;
+  const { pid, item, readOnly, userName, hideChrome = false, workbookTools = false, onPresence, mod } = props;
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
   const [blobRev, setBlobRev] = useState<number | null>(null);
+  const [wsEpoch, setWsEpoch] = useState(0);
+  const [blobVersion, setBlobVersion] = useState<number | null>(null);
+  const blobVersionRef = useRef(0);
   const [err, setErr] = useState("");
   const [collabState, setCollabState] = useState("connecting");
   const [rev, setRev] = useState(0);
@@ -454,6 +525,8 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
     let cancelled = false;
     setBytes(undefined);
     setBlobRev(null);
+    setBlobVersion(null);
+    blobVersionRef.current = 0;
     setErr("");
     (async () => {
       try {
@@ -464,6 +537,8 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
           throw new Error(msg);
         }
         const savedRev = Math.max(0, Number(res.headers.get("x-coffer-sheet-rev") || 0) || 0);
+        const savedVersion = Math.max(0, Number(res.headers.get("x-coffer-blob-rev") || 0) || 0);
+        blobVersionRef.current = savedVersion;
         let next: Uint8Array | null = null;
         if (res.status !== 204) {
           const buf = await res.arrayBuffer();
@@ -471,6 +546,7 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
         }
         if (cancelled) return;
         setBlobRev(savedRev);
+        setBlobVersion(savedVersion);
         setBytes(next);
       } catch (e: any) {
         if (!cancelled) {
@@ -542,7 +618,7 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
       seenPeersRef.current.clear();
       peerClientsRef.current.clear();
     };
-  }, [item.room, readOnly, userName, bytes, blobRev, enqueueRemote, mod]);
+  }, [item.room, readOnly, userName, bytes, blobRev, wsEpoch, enqueueRemote, mod]);
 
   useEffect(() => {
     const others = Array.from(new Set(peers.filter((p) => p && p !== userName)));
@@ -561,6 +637,63 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
     return () => clearInterval(t);
   }, []);
 
+  // 乐观锁写回：PUT 带 x-coffer-blob-base-rev；409 时刷新 base、等协同 rev 追上/重新同步后重放。
+  const saveBlob = useCallback(async (buf: ArrayBuffer | Uint8Array) => {
+    if (readOnly) return;
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const sentRev = Math.max(clientRef.current?.currentRev ?? 0, blobRev ?? 0);
+      const res = await fetch(blobUrl(pid, item.id), {
+        method: "PUT",
+        credentials: "same-origin",
+        body: new Uint8Array(buf) as any,
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-coffer-sheet-rev": String(sentRev),
+          "x-coffer-blob-base-rev": String(blobVersionRef.current),
+        },
+      });
+      if (res.ok) {
+        const j = await res.json().catch(() => null);
+        const nextVersion = Math.max(0, (Number(j?.blobRev ?? res.headers.get("x-coffer-blob-rev") ?? 0) || 0)) || blobVersionRef.current + 1;
+        blobVersionRef.current = nextVersion;
+        setBlobVersion(nextVersion);
+        return;
+      }
+      const j = await res.json().catch(() => null);
+      if (res.status === 409) {
+        const latest = Math.max(0, (Number(j?.blobRev ?? res.headers.get("x-coffer-blob-rev") ?? 0) || 0));
+        let latestSheet = Math.max(0, (Number(j?.sheetRev ?? res.headers.get("x-coffer-sheet-rev") ?? 0) || 0));
+        if (latest > 0) { blobVersionRef.current = latest; setBlobVersion(latest); }
+        lastErr = new Error(j?.error || "内容已被其他协作者更新，正在重试");
+        // 若本地协同客户端未连上或落后于服务端，先从本地已应用到的 rev 重连，
+        // 让 welcome 回放缺失增量（不能直接以 latestSheet 重连，否则会跳过本地尚未应用的变更）；
+        // 重连前等本地增量回放链清空，避免回放与本地编辑交错。
+        const c0 = clientRef.current;
+        const localRev = c0?.currentRev ?? 0;
+        const localSynced = c0?.currentStatus === "synced" && localRev >= latestSheet;
+        if (!localSynced) {
+          await applyChainRef.current;
+          setBlobRev(localRev);
+          setWsEpoch((n) => n + 1);
+        }
+        // 等协同客户端恢复 synced 且 rev 追上最新版本，再带着新 base 重放本地快照。
+        const deadline = Date.now() + 2600;
+        while (Date.now() < deadline) {
+          const c = clientRef.current;
+          if (!c) break;
+          if (c.currentStatus === "synced" && c.currentRev >= latestSheet) break;
+          await new Promise((r) => window.setTimeout(r, 120));
+        }
+        continue;
+      }
+      let msg = `HTTP ${res.status}`;
+      if (j?.error) msg = j.error;
+      throw new Error(msg);
+    }
+    throw lastErr || new Error("保存冲突，请稍后重试");
+  }, [blobRev, item.id, pid, readOnly]);
+
   if (bytes === undefined) return <div className="cfcx-loading">正在加载电子表格…</div>;
   return (
     <div className="cfcx-editor-col">
@@ -576,17 +709,11 @@ function SheetPaneInner(props: SheetPaneProps & { mod: SheetModule }) {
         <mod.XlsxEditor
           initialBytes={bytes}
           readOnly={readOnly}
+          workbookTools={workbookTools && !readOnly}
+          fileName={item.title || "工作簿"}
           onLocalMutations={(muts) => { if (!readOnly) clientRef.current?.submit(muts); }}
           onReady={onEditorReady}
-          onSave={async (buf) => {
-            if (readOnly) return;
-            const sentRev = Math.max(clientRef.current?.currentRev ?? 0, blobRev ?? 0);
-            await api(blobUrl(pid, item.id), {
-              method: "PUT",
-              body: new Uint8Array(buf) as any,
-              headers: { "content-type": "application/octet-stream", "x-coffer-sheet-rev": String(sentRev) },
-            });
-          }}
+          onSave={saveBlob}
         />
       </div>
     </div>
@@ -599,7 +726,7 @@ function SlidesPane(props: SlidesPaneProps) {
   const [mod, setMod] = useState<SlidesModule | null>(null);
   useEffect(() => {
     let alive = true;
-    import("@coffer-ui/slides").then((m) => { ensureSlidesI18n(m); if (alive) setMod(m); });
+    ensureContentStyles("slides").then(() => import("@coffer-ui/slides")).then((m) => { ensureSlidesI18n(m); if (alive) setMod(m); });
     return () => { alive = false; };
   }, []);
   if (!mod) return <div className="cfcx-loading">正在加载幻灯片组件…</div>;
@@ -610,23 +737,72 @@ function SlidesPaneInner(props: SlidesPaneProps & { mod: SlidesModule }) {
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
   const [err, setErr] = useState("");
   const [uploading, setUploading] = useState(false);
+  const blobVersionRef = useRef(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setBytes(undefined);
-    api<ArrayBuffer | null>(blobUrl(pid, item.id))
-      .then((buf) => { if (!cancelled) setBytes(buf && buf.byteLength > 0 ? new Uint8Array(buf) : null); })
+    blobVersionRef.current = 0;
+    (async () => {
+      const res = await fetch(blobUrl(pid, item.id), { credentials: "same-origin" });
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const j = await res.json(); if (j?.error) msg = j.error; } catch { /* ignore */ }
+        throw new Error(msg);
+      }
+      const ver = Math.max(0, Number(res.headers.get("x-coffer-blob-rev") || 0) || 0);
+      blobVersionRef.current = ver;
+      if (res.status === 204) return null;
+      const buf = await res.arrayBuffer();
+      return buf.byteLength > 0 ? new Uint8Array(buf) : null;
+    })()
+      .then((next) => { if (!cancelled) setBytes(next); })
       .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); setBytes(null); } });
     return () => { cancelled = true; };
   }, [pid, item.id]);
+
+  const saveSlidesBytes = async (next: Uint8Array) => {
+    if (readOnly) return;
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const res = await fetch(blobUrl(pid, item.id), {
+        method: "PUT",
+        credentials: "same-origin",
+        body: next as any,
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-coffer-blob-base-rev": String(blobVersionRef.current),
+        },
+      });
+      if (res.ok) {
+        const j = await res.json().catch(() => null);
+        const nextVersion = Math.max(0, (Number(j?.blobRev ?? res.headers.get("x-coffer-blob-rev") ?? 0) || 0)) || blobVersionRef.current + 1;
+        blobVersionRef.current = nextVersion;
+        return;
+      }
+      const j = await res.json().catch(() => null);
+      if (res.status === 409) {
+        const latest = Math.max(0, (Number(j?.blobRev ?? res.headers.get("x-coffer-blob-rev") ?? 0) || 0));
+        if (latest > 0) blobVersionRef.current = latest;
+        lastErr = new Error(j?.error || "内容已被其他协作者更新，正在重试");
+        // 等 Yjs 协同收敛（对端页面变更先同步进当前文档模型），再用新 base 重放导出。
+        await new Promise((r) => window.setTimeout(r, 800 * (attempt + 1)));
+        continue;
+      }
+      let msg = `HTTP ${res.status}`;
+      if (j?.error) msg = j.error;
+      throw new Error(msg);
+    }
+    throw lastErr || new Error("幻灯片保存冲突，请稍后重试");
+  };
 
   const host = useMemo(
     () => ({
       loadBytes: async (_assetId: string) => bytes as Uint8Array,
       saveBytes: async (_assetId: string, next: Uint8Array) => {
-        await api(blobUrl(pid, item.id), { method: "PUT", body: next as any, headers: { "content-type": "application/octet-stream" } });
+        await saveSlidesBytes(next);
       },
       collab: async (_assetId: string) => ({
         wsUrl: wsOrigin("/ws/yjs"),
@@ -663,7 +839,10 @@ function SlidesPaneInner(props: SlidesPaneProps & { mod: SlidesModule }) {
     setErr("");
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
-      await api(blobUrl(pid, item.id), { method: "PUT", body: buf as any, headers: { "content-type": "application/octet-stream" } });
+      const res = await fetch(blobUrl(pid, item.id), { method: "PUT", credentials: "same-origin", body: buf as any, headers: { "content-type": "application/octet-stream" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const j = await res.json().catch(() => null);
+      blobVersionRef.current = Math.max(0, (Number(j?.blobRev ?? res.headers.get("x-coffer-blob-rev") ?? 0) || 0));
       setBytes(buf);
     } catch (e: any) {
       setErr(String(e.message || e));
@@ -698,7 +877,7 @@ function SlidesPaneInner(props: SlidesPaneProps & { mod: SlidesModule }) {
         <div className="cfcx-bar"><span className="cfcx-muted">Yjs 实时协同 · {userName}{readOnly ? "（只读）" : ""}</span>{err ? <span className="cfcx-error">{err}</span> : null}</div>
       )}
       <div className="cfcx-slides" ref={boxRef}>
-        <mod.SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "owner"} viewerProps={viewerProps} onError={(m: string) => setErr(m)} />
+        <mod.SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "owner"} localOnly={readOnly} viewerProps={viewerProps} onError={(m: string) => setErr(m)} />
       </div>
     </div>
   );
@@ -710,7 +889,7 @@ function BitablePane(props: BitablePaneProps) {
   const [mod, setMod] = useState<BitableModule | null>(null);
   useEffect(() => {
     let alive = true;
-    import("@coffer-ui/bitable").then((m) => { if (alive) setMod(m); });
+    ensureContentStyles("table").then(() => import("@coffer-ui/bitable")).then((m) => { if (alive) setMod(m); });
     return () => { alive = false; };
   }, []);
   if (!mod) return <div className="cfcx-loading">正在加载多维表格组件…</div>;
@@ -780,7 +959,8 @@ function BitablePaneInner(props: BitablePaneProps & { mod: BitableModule }) {
 /* ---------------- 工作区 ---------------- */
 function ContentWorkspace(props: { opts: MountOptions }) {
   const { opts } = props;
-  const { projectId: pid, archived = false, userName = "", hideSidebar = false, hideChrome = false, onPresence } = opts;
+  const { projectId: pid, archived = false, readOnly: readOnlyOpt, userName = "", hideSidebar = false, hideChrome = false, onPresence } = opts;
+  const readOnly = readOnlyOpt ?? archived;
   const [items, setItems] = useState<ContentItem[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [docsPort, setDocsPort] = useState<number>(8732);
@@ -860,7 +1040,7 @@ function ContentWorkspace(props: { opts: MountOptions }) {
       <aside className="cfcx-side">
         <div className="cfcx-side-top">
           <span className="cfcx-side-title">内容</span>
-          {archived ? null : <CreateMenu host={host as any} onCreated={async () => { await refresh(); }} />}
+          {readOnly ? null : <CreateMenu host={host as any} onCreated={async () => { await refresh(); }} />}
         </div>
         {err ? <div className="cfcx-error cfcx-side-err">{err}</div> : null}
         {loading ? <div className="cfcx-loading">加载中…</div> : null}
@@ -877,14 +1057,14 @@ function ContentWorkspace(props: { opts: MountOptions }) {
               className={`cfcx-item${selected === it.id ? " on" : ""} cfcx-item--${it.kind}`}
               style={{ paddingLeft: 10 + depthOf(it) * 14 }}
               onClick={() => setSelected(it.id)}
-              onDoubleClick={() => { if (!archived) void rename(it); }}
+              onDoubleClick={() => { if (!readOnly) void rename(it); }}
               title={`${KIND_LABEL[it.kind] || it.kind} · ${it.title || "未命名"}（双击重命名）`}
             >
               <span className={`cfcx-ico cfcx-ico--${it.kind}`}>
                 {it.kind === "folder" ? "▸" : it.kind === "doc" ? "文" : it.kind === "sheet" ? "表" : it.kind === "slides" ? "演" : "多"}
               </span>
               <span className="cfcx-item-name">{it.title || "未命名"}</span>
-              {!archived ? (
+              {!readOnly ? (
                 <button className="cfcx-item-del" title="删除" onClick={(e) => { e.stopPropagation(); void remove(it); }}>×</button>
               ) : null}
             </li>
@@ -913,15 +1093,15 @@ function ContentWorkspace(props: { opts: MountOptions }) {
               </header>
             )}
             <div className="cfcx-body">
-              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} onCreateContent={opts.onCreateContent} onDeleteContent={opts.onDeleteContent} onContentChanged={opts.onContentChanged || refresh} onOpenContent={opts.onOpenContent || ((id: number) => { void refresh(id); })} /> : null}
-              {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
-              {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
+              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={readOnly} userName={userName} hideChrome={hideChrome} onPresence={onPresence} onCreateContent={opts.onCreateContent} onDeleteContent={opts.onDeleteContent} onContentChanged={opts.onContentChanged || refresh} onOpenContent={opts.onOpenContent || ((id: number) => { void refresh(id); })} /> : null}
+              {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={readOnly} userName={userName} hideChrome={hideChrome} workbookTools onPresence={onPresence} /> : null}
+              {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={readOnly} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
               {current.kind === "table" ? (
                 <BitablePane
                   key={current.id}
                   pid={pid}
                   item={current}
-                  readOnly={archived}
+                  readOnly={readOnly}
                   userName={userName}
                   onMeta={async (meta) => {
                     await api(`/api/projects/${pid}/content/${current.id}`, { method: "PATCH", body: JSON.stringify({ meta }) });

@@ -128,6 +128,8 @@ export type DocsRemoteCollaboration = {
   readonly token: string;
   /** REST 预取的服务端快照;null = 服务端尚无内容(空文档由初始值兜底) */
   readonly snapshot: Uint8Array | null;
+  /** 只读快照模式：只把 snapshot 应用到 Y.Doc，不连 IndexedDB / Broadcast / WebSocket，不写回。 */
+  readonly snapshotOnly?: boolean;
   readonly initialPlainText?: string | null;
   readonly onCloudStatusChange?: (status: KbCloudStatus) => void;
   /** 正文变更防抖后的纯文本回调;页面负责 PUT /api/kb-docs/:id/digest 与重试 */
@@ -430,13 +432,16 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
       broadcastProvider.destroy();
       remoteProvider?.destroy();
     };
+    const snapshotOnly = !!remote?.snapshotOnly;
     const initialization = (async () => {
-      try {
-        await persistenceProvider.connectAndWait();
-      } catch {
-        if (active) {
-          lifecycle.failed = true;
-          onSyncStateChange("failed");
+      if (!snapshotOnly) {
+        try {
+          await persistenceProvider.connectAndWait();
+        } catch {
+          if (active) {
+            lifecycle.failed = true;
+            onSyncStateChange("failed");
+          }
         }
       }
       if (!active) return;
@@ -447,9 +452,9 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
         // broadcast 尚未 connect,不会向同浏览器其他标签发回声
         Y.applyUpdate(ydoc, remoteSnapshot, KB_CLOUD_UPDATE_ORIGIN);
       }
-      broadcastProvider.connect();
+      if (!snapshotOnly) broadcastProvider.connect();
       let cloudInitialSyncCompleted = false;
-      if (remote) {
+      if (remote && !snapshotOnly) {
         let markInitialSyncComplete: (() => void) | undefined;
         const initialSync = new Promise<void>((resolve) => {
           markInitialSyncComplete = () => {
@@ -519,7 +524,7 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
       lifecycle.ready = true;
       setReady(true);
       props.onEditorReady?.(editor);
-      if (!lifecycle.failed) onSyncStateChange(persistenceProvider.isSynced ? "synced" : "syncing");
+      if (!lifecycle.failed) onSyncStateChange(snapshotOnly || persistenceProvider.isSynced ? "synced" : "syncing");
     }, (error: unknown) => {
       if (!active) return;
       lifecycle.failed = true;

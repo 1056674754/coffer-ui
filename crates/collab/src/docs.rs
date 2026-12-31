@@ -24,6 +24,9 @@ pub struct DocsCollabConfig {
     /// SQLite table name (alphanumeric + underscore); created when missing.
     pub table: String,
     pub token: Option<String>,
+    /// 若设置，则要求连接 token 命中同一 SQLite 库中的票据表
+    /// （collab_tickets: token/room/uid/role/expires_ms），并与 document_name 绑定。
+    pub ticket_table: Option<String>,
     pub debounce_ms: u64,
     pub max_debounce_ms: u64,
 }
@@ -36,6 +39,7 @@ impl Default for DocsCollabConfig {
             db_path: "collab.db".to_string(),
             table: "docs_live".to_string(),
             token: None,
+            ticket_table: None,
             debounce_ms: 200,
             max_debounce_ms: 1000,
         }
@@ -46,6 +50,7 @@ struct SqliteDocsStore {
     conn: Arc<Mutex<Connection>>,
     table: String,
     expected_token: Option<String>,
+    ticket_table: Option<String>,
 }
 
 #[async_trait]
@@ -58,6 +63,37 @@ impl Extension for SqliteDocsStore {
         if let Some(expected) = &self.expected_token {
             if &p.token != expected {
                 return Err("unauthorized".into());
+            }
+        }
+        if let Some(ticket_table) = &self.ticket_table {
+            if p.token.trim().is_empty() {
+                return Err("missing collab ticket".into());
+            }
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let conn = self.conn.lock().await;
+            let sql = format!(
+                "SELECT room, role, expires_ms FROM {} WHERE token = ?1",
+                ticket_table
+            );
+            let row = conn.query_row(&sql, [&p.token], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            });
+            match row {
+                Ok((room, role, expires_ms)) => {
+                    if room != p.document_name {
+                        return Err("collab ticket room mismatch".into());
+                    }
+                    if expires_ms < now_ms {
+                        return Err("collab ticket expired".into());
+                    }
+                    if !matches!(role.as_str(), "owner" | "member") {
+                        return Err("read-only member cannot join collab".into());
+                    }
+                }
+                Err(_) => return Err("invalid collab ticket".into()),
             }
         }
         Ok(None)
@@ -109,6 +145,7 @@ pub fn build_server(cfg: DocsCollabConfig, conn: Connection) -> Arc<Server> {
         conn: Arc::new(Mutex::new(conn)),
         table: cfg.table.clone(),
         expected_token: cfg.token.clone(),
+        ticket_table: cfg.ticket_table.clone(),
     });
     Server::with_config(ServerConfiguration {
         port: cfg.port,
