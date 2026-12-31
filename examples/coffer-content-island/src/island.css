@@ -105,11 +105,8 @@
 .cfcx-chip[data-state="rejected"], .cfcx-chip[data-state="closed"] { background: rgba(229, 72, 77, 0.14); color: var(--cf-danger, #e5484d); }
 
 .cfcx-doc-pane { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.cfcx-doc-status { flex: none; padding: 5px 14px; font-size: 11.5px; color: var(--cf-text-faint, #6d7280); border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07)); }
-.cfcx-doc-editor { flex: 1; min-height: 0; overflow: auto; padding: 18px clamp(16px, 6vw, 80px); }
-/* docs.css 以 .kb-* 类为根，这里放宽最大宽度并继承深色 token */
-.cfcx-doc-editor [contenteditable="true"] { outline: none; min-height: 320px; }
-.cfcx-doc-editor .docs-editor, .cfcx-doc-editor [class*="docs-"] { max-width: none; }
+.cfcx-doc-view { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.cfcx-doc-view > * { flex: 1; min-width: 0; min-height: 0; }
 
 .cfcx-univer { flex: 1; min-height: 0; position: relative; display: flex; }
 .cfcx-univer > * { flex: 1; min-width: 0; min-height: 0; }
@@ -120,3 +117,27 @@
 
 /* 宿主标签页模式：精简外壳，只保留内容本体，错误信息以细行提示 */
 .cfcx-inline-err { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--cf-line, rgba(255, 255, 255, 0.07)); font-size: 12px; }
+
+/* 文档内嵌内容块（SheetPane / SlidesPane / BitablePane） */
+.cfcx-embed-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; position: relative; }
+.cfcx-embed-pane > *:first-child { flex: 1; min-height: 0; min-width: 0; }
+.cfcx-embed-state { display: grid; place-items: center; height: 100%; padding: 20px; color: var(--cf-text-dim, #949aa6); font-size: 12.5px; text-align: center; }
+.cfcx-embed-lock { position: absolute; inset: 0; z-index: 20; cursor: not-allowed; }
+
+/* 文档内嵌幻灯片：只保留放映画布，隐藏编辑器工具栏/缩略图/属性面板/备注与状态栏（完整编辑器仍在标签页里） */
+.cfcx-embed-pane .cfcx-slides [role="toolbar"],
+.cfcx-embed-pane .cfcx-slides aside[role="navigation"],
+.cfcx-embed-pane .cfcx-slides [role="complementary"],
+.cfcx-embed-pane .cfcx-slides [role="separator"] {
+  display: none !important;
+}
+.cfcx-embed-pane .cfcx-slides div.overflow-hidden.outline-none > div.flex-1 ~ div {
+  display: none !important;
+}
+
+/* 嵌入幻灯片隐藏左右面板后，画布重新水平居中 */
+.cfcx-embed-pane .cfcx-slides main > div.flex-1.overflow-auto {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}

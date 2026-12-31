@@ -4,4 +4,6 @@ packages:
 ignoredBuiltDependencies:
   - core-js
   - protobufjs
+minimumReleaseAgeExclude:
+  - katex@0.19.6
 strictDepBuilds: false

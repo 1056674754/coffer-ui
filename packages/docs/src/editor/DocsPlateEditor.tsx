@@ -29,8 +29,18 @@ import { DocsBroadcastProvider } from "./DocsBroadcastProvider";
 import { DocsIndexedDbProvider } from "./DocsIndexedDbProvider";
 import { DocsCodeBlock } from "./DocsCodeBlock";
 import { DocsLinkCard, DOCS_LINK_CARD_TYPE } from "./DocsLinkCard";
-import { DocsEmbedPlaceholder } from "./DocsEmbedPlaceholder";
-import { DOCS_BITABLE_EMBED_TYPE, DOCS_SHEET_EMBED_TYPE, DOCS_SLIDES_EMBED_TYPE } from "./embedTypes";
+import { DocsContentEmbed } from "./DocsContentEmbed";
+import { DocsImageEmbed } from "./DocsImageEmbed";
+import { DocsFormulaBlock } from "./DocsFormulaBlock";
+import { beginFileBlock } from "./DocsFileUpload";
+import { DocsEditorRootContext, DocsHostContext, type DocsHostAdapter } from "./DocsHost";
+import {
+  DOCS_BITABLE_EMBED_TYPE,
+  DOCS_FORMULA_BLOCK_TYPE,
+  DOCS_IMAGE_EMBED_TYPE,
+  DOCS_SHEET_EMBED_TYPE,
+  DOCS_SLIDES_EMBED_TYPE,
+} from "./embedTypes";
 import { DocsSlashMenu } from "./DocsSlashMenu";
 import { renderDocsBlockList } from "./DocsListBlock";
 import { createInitialValue } from "./docsWorkspace";
@@ -148,6 +158,8 @@ type DocsPlateEditorProps = {
   readonly syncKey: string;
   readonly remote?: DocsRemoteCollaboration;
   readonly onEditorReady?: (editor: ReturnType<typeof createPlateEditor>) => void;
+  /** 宿主适配器：内容嵌入块渲染、图片/文件上传等（不传时嵌入块只读展示占位） */
+  readonly host?: DocsHostAdapter;
 };
 
 type DocsInitialValueOptions = {
@@ -297,15 +309,23 @@ function createDocsEditorRuntime(
       }),
       createSlatePlugin({
         key: DOCS_BITABLE_EMBED_TYPE,
-        node: { component: DocsEmbedPlaceholder, isElement: true, isVoid: true },
+        node: { component: DocsContentEmbed, isElement: true, isVoid: true },
       }),
       createSlatePlugin({
         key: DOCS_SHEET_EMBED_TYPE,
-        node: { component: DocsEmbedPlaceholder, isElement: true, isVoid: true },
+        node: { component: DocsContentEmbed, isElement: true, isVoid: true },
       }),
       createSlatePlugin({
         key: DOCS_SLIDES_EMBED_TYPE,
-        node: { component: DocsEmbedPlaceholder, isElement: true, isVoid: true },
+        node: { component: DocsContentEmbed, isElement: true, isVoid: true },
+      }),
+      createSlatePlugin({
+        key: DOCS_IMAGE_EMBED_TYPE,
+        node: { component: DocsImageEmbed, isElement: true, isVoid: true },
+      }),
+      createSlatePlugin({
+        key: DOCS_FORMULA_BLOCK_TYPE,
+        node: { component: DocsFormulaBlock, isElement: true, isVoid: true },
       }),
       ListPlugin.configure({
         inject: { targetPlugins: [...KEYS.heading, KEYS.p, KEYS.blockquote] },
@@ -384,6 +404,7 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
   const { documentId, onSyncStateChange, runtime, syncKey } = props;
   const { editor, lifecycle, persistenceProvider, ydoc } = runtime;
   const [ready, setReady] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     runtime.viewCount += 1;
@@ -516,7 +537,7 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
   // digest 上行防抖:任何来源的 ydoc 变更(本地输入/远端合并/快照合入)静默 1.5s 后
   // 序列化一次已渲染正文回调给页面(页面负责 PUT /digest 与静默重试)。
   // 首帧未就绪不序列化:DOM 还没有内容,避免空文本误上行覆盖服务端已有 digest。
-  const onDigestDue = props.remote?.onDigestDue;
+  const onDigestDue = props.readOnly ? undefined : props.remote?.onDigestDue;
   useEffect(() => {
     if (!onDigestDue) return;
     let timer: number | undefined;
@@ -535,15 +556,40 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
     };
   }, [lifecycle, onDigestDue, ydoc]);
 
+  // 文件 → 块（块即文件）：拖/粘文件瞬间在光标处创建终态类型的文件块，
+  // capture 阶段先于 Plate 管道拦截；PlateContainer 不透传事件，挂普通包裹 div。
+  const onPasteCapture = (event: React.ClipboardEvent) => {
+    if (props.readOnly || !ready) return;
+    const file = event.clipboardData?.files?.[0];
+    if (file && beginFileBlock(editor, file, props.host?.uploadFile)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const onDropCapture = (event: React.DragEvent) => {
+    if (props.readOnly || !ready) return;
+    const file = event.dataTransfer?.files?.[0];
+    if (file && beginFileBlock(editor, file, props.host?.uploadFile)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   return (
     <DndProvider backend={HTML5Backend}>
       <DocsDragLayer />
-      <Plate editor={editor}>
-        <PlateContainer className="docs-plate-container">
-          <PlateContent aria-busy={!ready} aria-label="文档正文" className="docs-plate-content" placeholder="输入正文" readOnly={!ready || props.readOnly} spellCheck />
-          <DocsSlashMenu />
-        </PlateContainer>
-      </Plate>
+      <DocsHostContext.Provider value={props.host ?? null}>
+        <DocsEditorRootContext.Provider value={rootRef}>
+          <Plate editor={editor} readOnly={!ready || props.readOnly}>
+            <div className="docs-plate-host" onDropCapture={onDropCapture} onPasteCapture={onPasteCapture} ref={rootRef}>
+              <PlateContainer className="docs-plate-container">
+                <PlateContent aria-busy={!ready} aria-label="文档正文" className="docs-plate-content" placeholder="输入正文" readOnly={!ready || props.readOnly} spellCheck />
+                <DocsSlashMenu />
+              </PlateContainer>
+            </div>
+          </Plate>
+        </DocsEditorRootContext.Provider>
+      </DocsHostContext.Provider>
     </DndProvider>
   );
 }

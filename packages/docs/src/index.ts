@@ -8,6 +8,10 @@
 export { DocsPlateEditor, resolveInitialEditorValue } from "./editor/DocsPlateEditor";
 export type { DocsRemoteCollaboration, DocsSyncState } from "./editor/DocsPlateEditor";
 
+export { DocsDocumentView } from "./editor/DocsDocumentView";
+export type { DocsDocumentViewProps } from "./editor/DocsDocumentView";
+export { DocsHeaderActions } from "./editor/DocsHeaderActions";
+export type { DocsHeaderActionsProps } from "./editor/DocsHeaderActions";
 export { DocsOutline } from "./editor/DocsOutline";
 export type { DocsOutlineProps } from "./editor/DocsOutline";
 
@@ -16,6 +20,12 @@ export { DocsWorkspace } from "./editor/DocsWorkspaceShell";
 export type { DocsWorkspaceProps } from "./editor/DocsWorkspaceShell";
 export { DocsLinkCard, DOCS_LINK_CARD_TYPE, describeUrl, FileTypeIcon } from "./editor/DocsLinkCard";
 export { DocsEmbedPlaceholder } from "./editor/DocsEmbedPlaceholder";
+export { DocsContentEmbed, DOCS_EMBED_META } from "./editor/DocsContentEmbed";
+export type { DocsEmbedKindMeta } from "./editor/DocsContentEmbed";
+export { DocsImageEmbed, DOCS_IMAGE_EMBED_TYPE } from "./editor/DocsImageEmbed";
+export { DocsFormulaBlock, DOCS_FORMULA_BLOCK_TYPE } from "./editor/DocsFormulaBlock";
+export { DocsBlockRemove } from "./editor/DocsBlockRemove";
+export type { DocsHostAdapter, DocsEmbedKind, DocsEmbedCandidate, DocsEmbedRenderArgs, DocsUploadKind } from "./editor/DocsHost";
 export {
   DOCS_BITABLE_EMBED_TYPE,
   DOCS_SHEET_EMBED_TYPE,

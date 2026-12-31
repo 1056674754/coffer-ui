@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { KEYS } from "platejs";
-import { PlateElement, type PlateElementProps } from "platejs/react";
+import { PlateElement, useReadOnly, type PlateElementProps } from "platejs/react";
 
+import { DocsBlockRemove } from "./DocsBlockRemove";
 import { DocsIcon } from "./DocsIcon";
 
 export const DOCS_LINK_CARD_TYPE = "docs-link-card";
@@ -133,6 +134,8 @@ function refocusEditor(editor: PlateElementProps["editor"], point?: { offset: nu
 export function DocsLinkCard(props: PlateElementProps) {
   const element = props.element as DocsLinkCardElement;
   const editor = props.editor;
+  const readOnly = useReadOnly();
+  const [readerMode, setReaderMode] = useState<ViewMode | null>(null);
   const committed = typeof element.url === "string" && element.url !== "";
   const [editing, setEditing] = useState(!committed);
   const [draft, setDraft] = useState("");
@@ -195,7 +198,12 @@ export function DocsLinkCard(props: PlateElementProps) {
     refocusEditor(editor, editor.api.start(path) ?? undefined);
   };
 
-  if (editing) {
+  if (readOnly && !committed) {
+    return <PlateElement as="div" className="docs-link-card" {...props}><span contentEditable={false}>链接尚未设置 · 只读</span>{/* Slate void 节点必须渲染 children 占位，否则 Slate 校验会报错 */}
+      <span className="docs-void-children">{props.children}</span>
+    </PlateElement>;
+  }
+  if (editing && !readOnly) {
     return (
       <PlateElement as="div" className="docs-link-card docs-link-card--editing" {...props}>
         <input
@@ -219,18 +227,21 @@ export function DocsLinkCard(props: PlateElementProps) {
           type="text"
           value={draft}
         />
-      </PlateElement>
+      {/* Slate void 节点必须渲染 children 占位，否则 Slate 校验会报错 */}
+      <span className="docs-void-children">{props.children}</span>
+    </PlateElement>
     );
   }
 
   const info = describeUrl(element.url as string);
   const previewable = info.variant !== "chip";
   const fallbackMode: ViewMode = previewable ? "preview" : "card";
-  const mode: ViewMode = element.viewMode ?? fallbackMode;
+  const mode: ViewMode = (readOnly ? readerMode : null) ?? element.viewMode ?? fallbackMode;
   const effectiveMode: ViewMode = mode === "preview" && !previewable ? "card" : mode;
   const displayName = info.fileName || info.host;
 
   const setViewMode = (next: ViewMode) => {
+    if (editor.dom?.readOnly) { setReaderMode(next); return; }
     const path = cardPath();
     if (path) editor.tf.setNodes({ viewMode: next }, { at: path });
   };
@@ -337,7 +348,7 @@ export function DocsLinkCard(props: PlateElementProps) {
           </a>
         </div>
         {rowline(effectiveMode === "line" ? "line" : "card")}
-        {effectiveMode !== "preview" && (
+        {!readOnly && effectiveMode !== "preview" && (
           <button
             aria-label="编辑链接"
             className="docs-link-card__edit"
@@ -352,8 +363,11 @@ export function DocsLinkCard(props: PlateElementProps) {
             <DocsIcon name="edit" size="small" />
           </button>
         )}
+        <DocsBlockRemove {...props} />
         <span className="docs-link-card__rawurl">{info.href}</span>
-      </PlateElement>
+      {/* Slate void 节点必须渲染 children 占位，否则 Slate 校验会报错 */}
+      <span className="docs-void-children">{props.children}</span>
+    </PlateElement>
     );
   }
 
@@ -389,7 +403,7 @@ export function DocsLinkCard(props: PlateElementProps) {
         ) : (
           rowline(effectiveMode === "line" ? "line" : "card")
         )}
-        {effectiveMode !== "preview" && (
+        {!readOnly && effectiveMode !== "preview" && (
           <button
             aria-label="编辑链接"
             className="docs-link-card__edit"
@@ -404,8 +418,11 @@ export function DocsLinkCard(props: PlateElementProps) {
             <DocsIcon name="edit" size="small" />
           </button>
         )}
+        <DocsBlockRemove {...props} />
         <span className="docs-link-card__rawurl">{info.href}</span>
-      </PlateElement>
+      {/* Slate void 节点必须渲染 children 占位，否则 Slate 校验会报错 */}
+      <span className="docs-void-children">{props.children}</span>
+    </PlateElement>
     );
   }
 
@@ -429,7 +446,7 @@ export function DocsLinkCard(props: PlateElementProps) {
         </button>
       </div>
       {rowline(effectiveMode === "line" ? "line" : "card")}
-      <button
+      {!readOnly && <button
         aria-label="编辑链接"
         className="docs-link-card__edit"
         contentEditable={false}
@@ -441,8 +458,11 @@ export function DocsLinkCard(props: PlateElementProps) {
         type="button"
       >
         <DocsIcon name="edit" size="small" />
-      </button>
+      </button>}
+      <DocsBlockRemove {...props} />
       <span className="docs-link-card__rawurl">{info.href}</span>
+    {/* Slate void 节点必须渲染 children 占位，否则 Slate 校验会报错 */}
+      <span className="docs-void-children">{props.children}</span>
     </PlateElement>
   );
 }

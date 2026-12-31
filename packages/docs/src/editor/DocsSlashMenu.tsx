@@ -5,7 +5,14 @@ import { KEYS } from "platejs";
 import { useEditorReadOnly, useEditorRef } from "platejs/react";
 
 import { DOCS_LINK_CARD_TYPE } from "./DocsLinkCard";
-import { DOCS_BITABLE_EMBED_TYPE, DOCS_SHEET_EMBED_TYPE, DOCS_SLIDES_EMBED_TYPE } from "./embedTypes";
+import { useDocsEditorRoot } from "./DocsHost";
+import {
+  DOCS_BITABLE_EMBED_TYPE,
+  DOCS_FORMULA_BLOCK_TYPE,
+  DOCS_IMAGE_EMBED_TYPE,
+  DOCS_SHEET_EMBED_TYPE,
+  DOCS_SLIDES_EMBED_TYPE,
+} from "./embedTypes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -82,6 +89,26 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "task todo 任务 待办 checklist 清单",
     apply: (editor) => {
       toggleList(editor, { listStyleType: KEYS.listTodo });
+    },
+  },
+  {
+    id: "image",
+    label: "图片",
+    glyph: "IMG",
+    hint: "",
+    keywords: "image 图片 照片 粘贴 截图",
+    apply: (editor, path) => {
+      editor.tf.setNodes({ type: DOCS_IMAGE_EMBED_TYPE }, { at: path });
+    },
+  },
+  {
+    id: "formula",
+    label: "公式",
+    glyph: "FX",
+    hint: "",
+    keywords: "formula 公式 latex 数学",
+    apply: (editor, path) => {
+      editor.tf.setNodes({ type: DOCS_FORMULA_BLOCK_TYPE }, { at: path });
     },
   },
   {
@@ -253,6 +280,7 @@ function caretRect(): CaretRect | null {
 export function DocsSlashMenu() {
   const editor = useEditorRef() as any;
   const readOnly = useEditorReadOnly();
+  const rootRef = useDocsEditorRoot();
   const [openState, setOpenState] = useState<{ query: string; rect: CaretRect } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const slashPathRef = useRef<number[] | null>(null);
@@ -299,7 +327,7 @@ export function DocsSlashMenu() {
 
   useEffect(() => {
     const editable = () => {
-      const root = document.querySelector('[data-slate-editor="true"]');
+      const root = rootRef.current?.querySelector('[data-slate-editor="true"]');
       return root instanceof HTMLElement ? root : null;
     };
 
@@ -356,7 +384,7 @@ export function DocsSlashMenu() {
 
     const onPointerDown = (event: MouseEvent) => {
       if (!openState) return;
-      const menu = document.querySelector(".docs-slash-menu");
+      const menu = rootRef.current?.querySelector(".docs-slash-menu");
       if (menu instanceof Node && event.target instanceof Node && !menu.contains(event.target)) close();
     };
 
@@ -368,7 +396,7 @@ export function DocsSlashMenu() {
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("selectionchange", refresh);
     };
-  }, [activeIndex, close, editor, openState, readOnly, refresh, selectItem]);
+  }, [activeIndex, close, editor, openState, readOnly, refresh, rootRef, selectItem]);
 
   if (!openState || readOnly) return null;
   const items = filteredItems(openState.query);

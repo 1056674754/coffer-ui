@@ -11,7 +11,7 @@ import "@coffer-ui/sheet/styles.css";
 import "@coffer-ui/bitable/styles.css";
 import "./island.css";
 
-import { DocsPlateEditor } from "@coffer-ui/docs";
+import { DocsDocumentView, type DocsHostAdapter, type DocsEmbedKind } from "@coffer-ui/docs";
 import { CreateMenu } from "@coffer-ui/create";
 import { SlidesEditor, slidesTranslationsEn } from "@coffer-ui/slides";
 import { XlsxEditor, SheetCollabClient } from "@coffer-ui/sheet";
@@ -60,6 +60,14 @@ export interface MountOptions {
   hideChrome?: boolean;
   /** 在线成员变化回调（宿主用它把在线状态压缩到标签页） */
   onPresence?: (info: PresenceInfo) => void;
+  /** 宿主承接新建内容（如标签页模式；未提供时文档页的「新建」不可用） */
+  onCreateContent?: (kind: ContentKind) => void | Promise<void>;
+  /** 宿主承接删除内容（同步关闭标签页/刷新侧栏） */
+  onDeleteContent?: (item: ContentItem) => void | Promise<void>;
+  /** 文档标题等元数据保存后通知宿主刷新侧栏与标签页 */
+  onContentChanged?: () => void | Promise<void>;
+  /** 在宿主标签页/内容中心打开指定的内容项（文档内嵌入块页脚“打开”按钮） */
+  onOpenContent?: (itemId: number) => void | Promise<void>;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -108,13 +116,39 @@ function sortTree(items: ContentItem[]): ContentItem[] {
 }
 
 /* ---------------- 文档（Plate + Hocuspocus） ---------------- */
-function DocPane(props: { pid: number; item: ContentItem; docsPort: number; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
-  const { pid, item, docsPort, readOnly, userName, hideChrome = false, onPresence } = props;
-  const [syncState, setSyncState] = useState("loading");
-  const [cloud, setCloud] = useState("connecting");
-  // 回调必须保持引用稳定：DocsPlateEditorRuntime 的初始化 effect 依赖 onSyncStateChange，
-  // 若每次渲染都新建函数，setSyncState 触发的重渲染会让 effect 反复 cleanup+重跑，永远停在 loading。
-  const onSyncStateChange = useCallback((s: string) => setSyncState(s), []);
+function DocPane(props: {
+  pid: number;
+  item: ContentItem;
+  docsPort: number;
+  readOnly: boolean;
+  userName: string;
+  hideChrome?: boolean;
+  onPresence?: (info: PresenceInfo) => void;
+  onCreateContent?: (kind: ContentKind) => void | Promise<void>;
+  onDeleteContent?: (item: ContentItem) => void | Promise<void>;
+  onContentChanged?: () => void | Promise<void>;
+  onOpenContent?: (itemId: number) => void | Promise<void>;
+}) {
+  const { pid, item, docsPort, readOnly, userName, onPresence, onCreateContent, onDeleteContent, onContentChanged, onOpenContent } = props;
+  const [error, setError] = useState("");
+  const initialTitle = item.title || "未命名文档";
+  const [title, setTitle] = useState(initialTitle);
+  const titleRef = useRef(title);
+  const savedTitleRef = useRef(initialTitle);
+  const titleTimerRef = useRef<number | undefined>(undefined);
+  titleRef.current = title;
+
+  useEffect(() => {
+    const next = item.title || "未命名文档";
+    savedTitleRef.current = next;
+    setTitle(next);
+    titleRef.current = next;
+  }, [item.id, item.title]);
+
+  useEffect(() => () => window.clearTimeout(titleTimerRef.current), []);
+
+  // 回调必须保持引用稳定：DocsPlateEditorRuntime 的初始化 effect 依赖 onSyncStateChange。
+  const onSyncStateChange = useCallback(() => {}, []);
   const remote = useMemo(
     () => ({
       wsUrl: docsWsUrl(docsPort),
@@ -124,34 +158,244 @@ function DocPane(props: { pid: number; item: ContentItem; docsPort: number; read
       initialPlainText: null as string | null,
       userName,
       onPresenceChange: (others: string[], total: number) => onPresence?.({ names: others, count: total }),
-      onCloudStatusChange: (status: string) => setCloud(status),
       onDigestDue: (plainText: string) => {
         void api(`/api/projects/${pid}/content/${item.id}/text`, { method: "PUT", body: JSON.stringify({ plaintext: plainText }) }).catch(() => {});
       },
     }),
     [docsPort, item.id, item.room, pid, userName, onPresence],
   );
+
+  const commitTitle = useCallback(
+    async (raw?: string) => {
+      window.clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = undefined;
+      const next = (raw ?? titleRef.current).trim();
+      if (!next) {
+        setTitle(savedTitleRef.current);
+        titleRef.current = savedTitleRef.current;
+        return;
+      }
+      if (next === savedTitleRef.current) return;
+      try {
+        const res = await api<{ item?: { title?: string } }>(`/api/projects/${pid}/content/${item.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ title: next }),
+        });
+        const saved = res?.item?.title || next;
+        savedTitleRef.current = saved;
+        if (titleRef.current.trim() === next) {
+          setTitle(saved);
+          titleRef.current = saved;
+        }
+        setError("");
+        await onContentChanged?.();
+      } catch (err) {
+        setTitle(savedTitleRef.current);
+        titleRef.current = savedTitleRef.current;
+        setError(String((err as Error)?.message || err));
+      }
+    },
+    [item.id, onContentChanged, pid],
+  );
+
+  const handleTitleChange = useCallback(
+    (next: string) => {
+      setTitle(next);
+      titleRef.current = next;
+      window.clearTimeout(titleTimerRef.current);
+      if (!next.trim()) return;
+      titleTimerRef.current = window.setTimeout(() => { void commitTitle(next); }, 600);
+    },
+    [commitTitle],
+  );
+
+  const handleTitleCommit = useCallback(() => {
+    if (titleTimerRef.current !== undefined) void commitTitle();
+  }, [commitTitle]);
+
+  const handleShare = useCallback(() => {
+    const url = `${location.origin}/projects?project=${pid}&tab=docs&doc=${item.id}`;
+    try {
+      void navigator.clipboard?.writeText(url).catch(() => {});
+    } catch {
+      // clipboard unavailable in non-secure contexts; the button still acknowledges the action
+    }
+  }, [item.id, pid]);
+
+  const handleCreate = useCallback(() => {
+    void onCreateContent?.("doc");
+  }, [onCreateContent]);
+
+  const handleDelete = useCallback(() => {
+    void onDeleteContent?.(item);
+  }, [item, onDeleteContent]);
+
+  const uploadContentFile = useCallback(
+    async (kind: "sheet" | "slides", file: File): Promise<{ itemId: number; title: string }> => {
+      const fallbackTitle = kind === "sheet" ? "未命名电子表格" : "未命名幻灯片";
+      const title = file.name.replace(/\.(xlsx|pptx)$/i, "").trim() || fallbackTitle;
+      const created = await api<{ item: ContentItem }>(`/api/projects/${pid}/content`, {
+        method: "POST",
+        body: JSON.stringify({ kind, title }),
+      });
+      const buf = await file.arrayBuffer();
+      await api(blobUrl(pid, created.item.id), {
+        method: "PUT",
+        body: new Uint8Array(buf),
+        headers: { "content-type": "application/octet-stream" },
+      });
+      await onContentChanged?.();
+      return { itemId: created.item.id, title: created.item.title || title };
+    },
+    [onContentChanged, pid],
+  );
+
+  const hostAdapter = useMemo<DocsHostAdapter>(
+    () => ({
+      uploadDocAsset: async (file: File) => {
+        const buf = await file.arrayBuffer();
+        const res = await api<{ id: number; url: string }>(`/api/projects/${pid}/doc-assets`, {
+          method: "POST",
+          body: buf,
+          headers: { "content-type": file.type || "application/octet-stream" },
+        });
+        return { url: res.url, name: file.name };
+      },
+      uploadContentFile,
+      uploadFile: async (kind, file) => {
+        if (kind === "image") {
+          const buf = await file.arrayBuffer();
+          const res = await api<{ id: number; url: string }>(`/api/projects/${pid}/doc-assets`, {
+            method: "POST",
+            body: buf,
+            headers: { "content-type": file.type || "application/octet-stream" },
+          });
+          return { url: res.url, fileName: file.name };
+        }
+        const uploaded = await uploadContentFile(kind, file);
+        return { itemId: uploaded.itemId, title: uploaded.title, fileName: file.name };
+      },
+      listEmbedCandidates: async (kind: DocsEmbedKind) => {
+        const d = await api<{ items: ContentItem[] }>(`/api/projects/${pid}/content`);
+        return sortTree(d.items || [])
+          .filter((entry) => entry.kind === kind)
+          .map((entry) => ({ id: entry.id, title: entry.title || "未命名" }));
+      },
+      renderEmbed: ({ kind, itemId, readOnly: embedReadOnly }) => (
+        <DocEmbedContent pid={pid} kind={kind} itemId={itemId} readOnly={embedReadOnly} userName={userName} />
+      ),
+      openContent: (_kind, itemId) => {
+        void onOpenContent?.(itemId);
+      },
+    }),
+    [onContentChanged, onOpenContent, pid, uploadContentFile, userName],
+  );
+
   return (
     <div className="cfcx-doc-pane">
-      {hideChrome ? null : (
-        <div className="cfcx-doc-status" data-state={syncState}>
-          {syncState === "synced" ? `已同步 · 协同 ${cloud}` : `同步中…（${syncState}）`} · {userName}
-        </div>
-      )}
-      <div className="cfcx-doc-editor">
-        <DocsPlateEditor
+      {error ? <div className="cfcx-inline-err" role="alert">{error}</div> : null}
+      <div className="cfcx-doc-view">
+        <DocsDocumentView
+          canDeleteDocument={!readOnly && !!onDeleteContent}
           documentId={item.room}
-          syncKey={`coffer-content-${pid}-${item.room}`}
-          readOnly={readOnly}
+          host={hostAdapter}
+          onDeleteDocument={onDeleteContent ? handleDelete : undefined}
+          onCreateDocument={onCreateContent ? handleCreate : undefined}
+          onShare={handleShare}
           onSyncStateChange={onSyncStateChange}
-          remote={remote as any}
+          onTitleChange={handleTitleChange}
+          onTitleCommit={handleTitleCommit}
+          readOnly={readOnly}
+          remote={remote as never}
+          syncKey={`coffer-content-${pid}-${item.room}`}
+          title={title}
+          updatedAt={item.updatedMs}
+          userName={userName}
+          workspaceLabel="项目文档"
         />
       </div>
     </div>
   );
 }
 
-/* ---------------- 电子表格（Univer + changeset 房间） ---------------- */
+/** 文档内嵌内容块的真实渲染：复用页面里的 SheetPane / SlidesPane / BitablePane。 */
+function DocEmbedContent(props: { pid: number; kind: DocsEmbedKind; itemId: number; readOnly: boolean; userName: string }) {
+  const { pid, kind, itemId, readOnly, userName } = props;
+  const [item, setItem] = useState<ContentItem | null | undefined>(undefined);
+  const [err, setErr] = useState("");
+  const label = kind === "sheet" ? "电子表格" : kind === "slides" ? "幻灯片" : "多维表格";
+
+  useEffect(() => {
+    let active = true;
+    setItem(undefined);
+    setErr("");
+    api<{ items: ContentItem[] }>(`/api/projects/${pid}/content`)
+      .then((d) => {
+        if (!active) return;
+        const found = sortTree(d.items || []).find((entry) => entry.id === itemId && entry.kind === kind);
+        setItem(found ?? null);
+      })
+      .catch((e: any) => {
+        if (!active) return;
+        setErr(String(e?.message || e));
+        setItem(null);
+      });
+    return () => { active = false; };
+  }, [kind, pid, itemId]);
+
+  if (item === undefined) return <div className="cfcx-embed-state">正在打开{label}…</div>;
+  if (item === null) return <div className="cfcx-embed-state">{err || `引用的${label}已不存在，点击右上角重新选择`}</div>;
+
+  if (kind === "sheet") {
+    return (
+      <div className="cfcx-embed-pane">
+        <SheetPane pid={pid} item={item} readOnly={readOnly} userName={userName} hideChrome />
+        {readOnly ? <div className="cfcx-embed-lock" title="只读模式" /> : null}
+      </div>
+    );
+  }
+  if (kind === "slides") {
+    return (
+      <div className="cfcx-embed-pane">
+        <SlidesPane
+          pid={pid}
+          item={item}
+          readOnly
+          userName={userName}
+          hideChrome
+          viewerProps={{
+            chromeLayout: "host",
+            hiddenActions: [
+              "file", "home", "insert", "draw", "design", "transitions", "animations",
+              "slideShow", "record", "review", "view", "help",
+              "share", "broadcast", "export", "undo", "redo", "notes", "fullscreen",
+            ],
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="cfcx-embed-pane">
+      <BitablePane
+        pid={pid}
+        item={item}
+        readOnly={readOnly}
+        userName={userName}
+        hideChrome
+        onMeta={async (meta) => {
+          const res = await api<{ item?: ContentItem }>(`/api/projects/${pid}/content/${itemId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ meta }),
+          });
+          setItem((prev) => (res?.item ?? (prev ? { ...prev, meta } : prev)) as ContentItem);
+        }}
+      />
+      {readOnly ? <div className="cfcx-embed-lock" title="只读模式" /> : null}
+    </div>
+  );
+}
+
 function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
   const { pid, item, readOnly, userName, hideChrome = false, onPresence } = props;
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
@@ -262,8 +506,8 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
 }
 
 /* ---------------- 幻灯片（pptx-viewer + y-websocket） ---------------- */
-function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
-  const { pid, item, readOnly, userName, hideChrome = false, onPresence } = props;
+function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void; viewerProps?: Record<string, unknown> }) {
+  const { pid, item, readOnly, userName, hideChrome = false, onPresence, viewerProps } = props;
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
   const [err, setErr] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -331,6 +575,14 @@ function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; 
 
   if (bytes === undefined) return <div className="cfcx-loading">正在加载幻灯片…</div>;
   if (!bytes) {
+    if (readOnly) {
+      return (
+        <div className="cfcx-empty">
+          <div className="cfcx-empty-title">这个幻灯片还没有 pptx 文件</div>
+          <div className="cfcx-muted">只读模式无法上传文件。</div>
+        </div>
+      );
+    }
     return (
       <div className="cfcx-empty">
         <div className="cfcx-empty-title">这个幻灯片还没有 pptx 文件</div>
@@ -347,7 +599,7 @@ function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; 
         <div className="cfcx-bar"><span className="cfcx-muted">Yjs 实时协同 · {userName}{readOnly ? "（只读）" : ""}</span>{err ? <span className="cfcx-error">{err}</span> : null}</div>
       )}
       <div className="cfcx-slides" ref={boxRef}>
-        <SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "editor"} onError={(m: string) => setErr(m)} />
+        <SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "editor"} viewerProps={viewerProps} onError={(m: string) => setErr(m)} />
       </div>
     </div>
   );
@@ -361,7 +613,7 @@ function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean;
   const client = useMemo(() => new BitableClient({ baseUrl: "" }), []);
 
   useEffect(() => {
-    if (tableId) return;
+    if (tableId || props.readOnly) return;
     let cancelled = false;
     (async () => {
       try {
@@ -380,6 +632,7 @@ function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean;
   }, [client, item.meta, item.title, onMeta, tableId]);
 
   if (err) return <div className="cfcx-empty"><div className="cfcx-error">{err}</div></div>;
+  if (!tableId && props.readOnly) return <div className="cfcx-empty"><div className="cfcx-empty-title">多维表格尚未初始化</div><div className="cfcx-muted">只读模式无法创建表格数据。</div></div>;
   if (!tableId) return <div className="cfcx-loading">正在初始化多维表格…</div>;
   return (
     <div className="cfcx-editor-col">
@@ -529,7 +782,7 @@ function ContentWorkspace(props: { opts: MountOptions }) {
               </header>
             )}
             <div className="cfcx-body">
-              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
+              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} onCreateContent={opts.onCreateContent} onDeleteContent={opts.onDeleteContent} onContentChanged={opts.onContentChanged || refresh} onOpenContent={opts.onOpenContent || ((id: number) => { void refresh(id); })} /> : null}
               {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
               {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
               {current.kind === "table" ? (

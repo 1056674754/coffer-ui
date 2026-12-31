@@ -73,6 +73,10 @@ type UniverWorkbookSnapshot = {
 };
 
 const CONTAINER_PREFIX = "docs-univer-xlsx-";
+
+/** 与 Excel 一致的工作表上限：行号/列标始终可继续延伸，不会停在 20×10 还要留一大块空白 */
+const SHEET_MAX_ROWS = 1_048_576;
+const SHEET_MAX_COLS = 16_384;
 let containerSeq = 0;
 
 function decodeAddr(addr: string) {
@@ -125,8 +129,8 @@ export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook): UniverW
       ...sheetRenderDefaults(),
       id,
       name,
-      rowCount: Math.max(range.e.r + 2, 20),
-      columnCount: Math.max(range.e.c + 2, 10),
+      rowCount: Math.max(range.e.r + 2, SHEET_MAX_ROWS),
+      columnCount: Math.max(range.e.c + 2, SHEET_MAX_COLS),
       cellData,
     };
   });
@@ -232,14 +236,17 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
 
   useEffect(() => {
     let disposed = false;
+    let rafId = 0;
+    let cleanupVirtual: (() => void) | null = null;
     (async () => {
       setBooting(true);
       setBootError("");
       try {
-        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, XLSX] = await Promise.all([
+        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, XLSX, { IRenderManagerService }] = await Promise.all([
           import("@univerjs/presets"),
           import("@univerjs/preset-sheets-core"),
           import("@e965/xlsx"),
+          import("@univerjs/engine-render"),
         ]);
         const UniverPresetLocale = (await import("@univerjs/preset-sheets-core/locales/zh-CN")).default;
         await import("@univerjs/preset-sheets-core/lib/index.css");
@@ -250,9 +257,21 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
           : {
               sheetOrder: ["sheet-0"],
               sheets: {
-                "sheet-0": { ...sheetRenderDefaults(), id: "sheet-0", name: "Sheet1", rowCount: 20, columnCount: 10, cellData: {} },
+                "sheet-0": { ...sheetRenderDefaults(), id: "sheet-0", name: "Sheet1", rowCount: SHEET_MAX_ROWS, columnCount: SHEET_MAX_COLS, cellData: {} },
               },
             };
+        const sheetBounds = new Map<string, { rows: number; cols: number }>();
+        for (const [id, sheet] of Object.entries(snapshot.sheets)) {
+          let rows = 0;
+          let cols = 0;
+          const cd = (sheet as UniverSheetData).cellData || {};
+          for (const rk of Object.keys(cd)) {
+            const r = Number(rk);
+            rows = Math.max(rows, r + 1);
+            for (const ck of Object.keys(cd[r] || {})) cols = Math.max(cols, Number(ck) + 1);
+          }
+          sheetBounds.set(id, { rows, cols });
+        }
 
         const { univer, univerAPI } = createUniver({
           locale: LocaleType.ZH_CN,
@@ -286,6 +305,148 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
         univerAPI.createWorkbook(snapshot as never);
         univerApiRef.current = univerAPI;
 
+        // 只有滚动条的“虚拟范围”按需增长，工作表本身始终是 1,048,576 × 16,384：
+        // 初始 ScrollBar content 只取当前视口 + 少量余量（滑块接近满格，类似 WPS 新表）；
+        // 滚到边缘后把虚拟 content 延伸到当前位置；滚轮/键盘/滚动条拖动都不受这个虚拟范围限制，
+        // 不改 worksheet 的 rowCount/columnCount，也不会触发协同 mutation 或自动保存。
+        const injector = (univer as any).__getInjector?.();
+        const renderManager = injector?.get?.(IRenderManagerService);
+        const installVirtualScrollbar = (): boolean => {
+          if (disposed) return true;
+          const wb = univerAPI.getActiveWorkbook?.();
+          const unitId = wb?.getId?.();
+          if (!unitId || !renderManager) return false;
+          let render = renderManager.getRenderUnitById?.(unitId) ?? renderManager.getRender?.(unitId);
+          if (!render) {
+            const all = Array.from((renderManager.getRenderAll?.() as Map<string, any> | undefined)?.values?.() || []);
+            render = all[all.length - 1];
+          }
+          const scene = render?.scene;
+          const viewport = scene?.getMainViewport?.() ?? scene?.getViewport?.("viewMain");
+          const bar = viewport?.getScrollBar?.();
+          if (!viewport || !bar) return false;
+          if ((bar as any).__cofferVirtualScroll) return true;
+
+          const origResize = bar.resize.bind(bar);
+          let vw = 0;
+          let vh = 0;
+          let cw = 0;
+          let ch = 0;
+          let virtualRows = 0;
+          let virtualCols = 0;
+          let busy = false;
+
+          const activeBounds = () => {
+            const sheetId = univerAPI.getActiveWorkbook?.()?.getActiveSheet?.()?.getSheetId?.();
+            return (sheetId && sheetBounds.get(sheetId)) || { rows: 0, cols: 0 };
+          };
+          const desired = () => {
+            if (!(vw > 0) || !(vh > 0) || !(cw > 0) || !(ch > 0)) return null;
+            const rowUnit = ch / SHEET_MAX_ROWS;
+            const colUnit = cw / SHEET_MAX_COLS;
+            if (!(rowUnit > 0) || !(colUnit > 0)) return null;
+            const scaleY = Math.abs(scene?.scaleY || 1);
+            const scaleX = Math.abs(scene?.scaleX || 1);
+            const startRow = Math.max(0, (viewport.viewportScrollY * scaleY) / rowUnit);
+            const startCol = Math.max(0, (viewport.viewportScrollX * scaleX) / colUnit);
+            const visRows = Math.max(1, vh / rowUnit);
+            const visCols = Math.max(1, vw / colUnit);
+            const used = activeBounds();
+            const bufferRows = Math.max(3, Math.round(visRows * 0.15));
+            const bufferCols = Math.max(2, Math.round(visCols * 0.2));
+            return {
+              rowUnit,
+              colUnit,
+              wantRows: Math.min(SHEET_MAX_ROWS, Math.max(used.rows + 1, Math.ceil(startRow + visRows + bufferRows))),
+              wantCols: Math.min(SHEET_MAX_COLS, Math.max(used.cols + 1, Math.ceil(startCol + visCols + bufferCols))),
+            };
+          };
+          const remapScroll = () => {
+            try {
+              const mapped = viewport.transViewportScroll2ScrollValue(viewport.viewportScrollX, viewport.viewportScrollY);
+              viewport.scrollX = Math.max(0, Math.min(mapped.x, bar.limitX ?? mapped.x));
+              viewport.scrollY = Math.max(0, Math.min(mapped.y, bar.limitY ?? mapped.y));
+            } catch {
+              /* noop */
+            }
+          };
+          const applyVirtualSizes = () => {
+            if (busy) return;
+            const d = desired();
+            if (!d) return;
+            const nextRows = Math.max(virtualRows, d.wantRows);
+            const nextCols = Math.max(virtualCols, d.wantCols);
+            if (nextRows === virtualRows && nextCols === virtualCols) return;
+            virtualRows = nextRows;
+            virtualCols = nextCols;
+            busy = true;
+            try {
+              origResize(vw, vh, Math.min(cw, virtualCols * d.colUnit), Math.min(ch, virtualRows * d.rowUnit));
+              remapScroll();
+              bar.makeDirty?.(true, true);
+            } finally {
+              busy = false;
+            }
+          };
+          bar.resize = function (vwIn: number, vhIn: number, cwIn: number, chIn: number) {
+            if (!(vwIn > 0) || !(vhIn > 0)) {
+              origResize(vwIn, vhIn, cwIn, chIn);
+              return;
+            }
+            vw = vwIn;
+            vh = vhIn;
+            cw = cwIn;
+            ch = chIn;
+            const d = desired();
+            if (!d) {
+              origResize(vw, vh, cw, ch);
+              return;
+            }
+            virtualRows = Math.max(virtualRows, d.wantRows);
+            virtualCols = Math.max(virtualCols, d.wantCols);
+            busy = true;
+            try {
+              origResize(vw, vh, Math.min(cw, virtualCols * d.colUnit), Math.min(ch, virtualRows * d.rowUnit));
+              remapScroll();
+              bar.makeDirty?.(true, true);
+            } finally {
+              busy = false;
+            }
+          };
+          (bar as any).__cofferVirtualScroll = true;
+
+          let scrollSub: { unsubscribe?: () => void } | null = null;
+          try {
+            scrollSub = viewport.onScrollAfter$?.subscribeEvent?.(() => applyVirtualSizes()) ?? null;
+          } catch {
+            /* noop */
+          }
+          // Univer 可能已先完成一次布局 resize：把当时真实的 content 尺寸接进来再套虚拟范围
+          vw = bar._viewportW || vw;
+          vh = bar._viewportH || vh;
+          cw = bar._contentW || cw;
+          ch = bar._contentH || ch;
+          applyVirtualSizes();
+          cleanupVirtual = () => {
+            try {
+              scrollSub?.unsubscribe?.();
+            } catch {
+              /* noop */
+            }
+          };
+          return true;
+        };
+        const waitForViewport = () => {
+          if (disposed) return;
+          try {
+            if (installVirtualScrollbar()) return;
+          } catch {
+            /* 等下一帧再试 */
+          }
+          rafId = requestAnimationFrame(waitForViewport);
+        };
+        waitForViewport();
+
         // 协同：Univer 1.7 的 ICommandService 暴露 onMutationExecutedForCollab，
         // 只回调需要同步的 mutation（含 syncOnly）；fromCollab 回放不再回声。
         try {
@@ -300,20 +461,16 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
               // 计算进度属于本机 UI 状态，不适合跨端重放（会干扰对端选区/编辑态）。
               if (info.id.startsWith("doc.mutation.") || info.id.startsWith("formula.mutation.")) return;
               onLocalMutationsRef.current?.([{ id: info.id, params: info.params }]);
+              // 只有真正的工作簿内容 mutation 才触发自动保存；滚动/选区/悬停等视图命令不落盘。
+              scheduleAutoSaveRef.current?.();
             });
           }
         } catch {
           /* 协同钩子不可用则退化为单机编辑 */
         }
 
-        // 自动保存(飞书式,1005 owner 定调:手动保存=风险更高):工作簿内容变更
-        // 后 2s 防抖存一次。Ctrl+S 只作兜底,文案明说"已自动保存"。
-        try {
-          const wb = univerAPI.getActiveWorkbook?.();
-          wb?.onCommandExecuted?.(() => scheduleAutoSaveRef.current?.());
-        } catch {
-          /* 命令钩子不可用则退化为仅 Ctrl+S */
-        }
+        // 自动保存改由上方内容 mutation 钩子触发（滚动/选区等视图命令不触发）；
+        // Ctrl+S 仍作为手动兜底，提示明说"已自动保存"。
       } catch (err) {
         if (!disposed) setBootError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -322,6 +479,9 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
     })();
     return () => {
       disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      try { cleanupVirtual?.(); } catch { /* noop */ }
+      cleanupVirtual = null;
       try {
         univerApiRef.current?.dispose();
       } catch {

@@ -26,13 +26,13 @@ function DocsGrip({ embedIcon, handleRef }: { embedIcon?: React.ReactNode; handl
       ref={handleRef as React.Ref<HTMLDivElement>}
     >
       {embedIcon ? <span className="docs-block-handle__type">{embedIcon}</span> : null}
-      <svg aria-hidden="true" fill="currentColor" focusable="false" height="12" viewBox="0 0 10 12" width="10">
-        <circle cx="2.5" cy="2" r="1.35" />
-        <circle cx="7.5" cy="2" r="1.35" />
-        <circle cx="2.5" cy="6" r="1.35" />
-        <circle cx="7.5" cy="6" r="1.35" />
-        <circle cx="2.5" cy="10" r="1.35" />
-        <circle cx="7.5" cy="10" r="1.35" />
+      <svg aria-hidden="true" fill="currentColor" focusable="false" height="14" viewBox="0 0 12 16" width="12">
+        <circle cx="3.5" cy="3" r="1.15" />
+        <circle cx="8.5" cy="3" r="1.15" />
+        <circle cx="3.5" cy="8" r="1.15" />
+        <circle cx="8.5" cy="8" r="1.15" />
+        <circle cx="3.5" cy="13" r="1.15" />
+        <circle cx="8.5" cy="13" r="1.15" />
       </svg>
     </div>
   );
