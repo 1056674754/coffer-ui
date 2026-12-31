@@ -10,6 +10,8 @@ export interface BitableGridProps {
   /** Enables realtime updates via /ws/bitable/:tableId. */
   readonly live?: { readonly wsUrl: string; readonly token?: string };
   readonly pageSize?: number;
+  /** 只读态：隐藏增删/编辑入口且不建立 live 连接（归档项目、文档只读模式等）。 */
+  readonly readOnly?: boolean;
   readonly className?: string;
   /** Online presence callback: other users' names + total (including local). */
   readonly onPresenceChange?: (names: string[], total: number) => void;
@@ -47,7 +49,7 @@ function parseCell(field: BitableField, text: string): unknown {
  * + live record events + optimistic-concurrency cell edits.
  */
 export function BitableGrid(props: BitableGridProps) {
-  const { client, tableId, userName, live, pageSize = 50, className, onPresenceChange } = props;
+  const { client, tableId, userName, live, pageSize = 50, readOnly = false, className, onPresenceChange } = props;
   const [fields, setFields] = useState<BitableField[]>([]);
   const [records, setRecords] = useState<BitableRecord[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -82,23 +84,45 @@ export function BitableGrid(props: BitableGridProps) {
     void loadFirstPage();
   }, [loadFirstPage]);
 
+  const hadOpenedRef = useRef(false);
+  const liveWsUrl = live?.wsUrl;
+  const liveToken = live?.token;
   useEffect(() => {
-    if (!live) return;
+    if (!liveWsUrl || readOnly) return;
     let conn: ReturnType<typeof connectBitableLive> | null = null;
     conn = connectBitableLive({
-      wsUrl: `${live.wsUrl.replace(/\/+$/, "")}/${encodeURIComponent(tableId)}`,
+      wsUrl: `${liveWsUrl.replace(/\/+$/, "")}/${encodeURIComponent(tableId)}`,
       tableId,
-      token: live.token,
+      token: liveToken,
       onStatus: (status) => {
-        if (status === "open" && userName) conn?.sendPresence({ userName });
+        if (status === "open") {
+          // 断线重连后重新拉取一次，补齐断线期间错过的 event。
+          if (hadOpenedRef.current) void loadFirstPage();
+          hadOpenedRef.current = true;
+          if (userName) conn?.sendPresence({ userName });
+        }
       },
       onEvent: (event) => {
+        if (event.kind === "presence.join") {
+          // 服务端把 join/leave 也包在 event 里广播；已有成员收到新成员加入后回播 presence，
+          // 后加入者才会立即拿到完整在线名单。
+          if (userName) conn?.sendPresence({ userName });
+          return;
+        }
+        if (event.kind === "presence.leave") {
+          const cid = (event.payload as { clientId?: string } | undefined)?.clientId;
+          if (cid) setOnline((prev) => prev.filter((x) => x.clientId !== cid));
+          return;
+        }
         if (event.kind.startsWith("record.")) setRecords((prev) => applyLiveEvent(prev, event));
         else if (event.kind.startsWith("field.")) void loadFirstPage();
       },
       onPresence: (p) => {
         if (p.type === "presence.leave") setOnline((prev) => prev.filter((x) => x.clientId !== p.clientId));
         else if (p.type === "presence.join") {
+          // 服务端只播报 join 的 clientId，不保留历史成员；已有成员收到新成员加入后主动回播自己的 presence，
+          // 让后加入者立即看到完整在线名单。
+          if (userName) conn?.sendPresence({ userName });
           if (!p.userName) return;
           setOnline((prev) => {
             const rest = prev.filter((x) => x.clientId !== p.clientId);
@@ -113,7 +137,11 @@ export function BitableGrid(props: BitableGridProps) {
       },
     });
     return () => conn?.close();
-  }, [live, loadFirstPage, tableId, userName]);
+  }, [liveToken, liveWsUrl, loadFirstPage, readOnly, tableId, userName]);
+
+  useEffect(() => {
+    if (readOnly) setEditing(null);
+  }, [readOnly]);
 
   const presenceKeyRef = useRef("");
   useEffect(() => {
@@ -140,6 +168,7 @@ export function BitableGrid(props: BitableGridProps) {
   }, [client, cursor, pageSize, tableId]);
 
   const addRow = useCallback(async () => {
+    if (readOnly) return;
     try {
       const { record } = await client.createRecord(tableId, {}, userName);
       setRecords((prev) => (prev.some((r) => r.id === record.id) ? prev : [...prev, record]));
@@ -147,12 +176,12 @@ export function BitableGrid(props: BitableGridProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [client, tableId, total, userName]);
+  }, [client, readOnly, tableId, total, userName]);
 
   const commitEdit = useCallback(async () => {
     const current = editingRef.current;
     setEditing(null);
-    if (!current) return;
+    if (!current || readOnly) return;
     const record = records.find((r) => r.id === current.recordId);
     const field = fields.find((f) => f.id === current.fieldId);
     if (!record || !field) return;
@@ -164,10 +193,11 @@ export function BitableGrid(props: BitableGridProps) {
       setError(err instanceof Error ? err.message : String(err));
       void loadFirstPage();
     }
-  }, [client, fields, loadFirstPage, records, userName]);
+  }, [client, fields, loadFirstPage, readOnly, records, userName]);
 
   const deleteRow = useCallback(
     async (id: number) => {
+      if (readOnly) return;
       try {
         await client.deleteRecord(id);
         setRecords((prev) => prev.filter((r) => r.id !== id));
@@ -175,7 +205,7 @@ export function BitableGrid(props: BitableGridProps) {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [client],
+    [client, readOnly],
   );
 
   const headerFields = useMemo(() => fields, [fields]);
@@ -188,16 +218,18 @@ export function BitableGrid(props: BitableGridProps) {
     <div className={`cf-bitable${className ? ` ${className}` : ""}`}>
       <div className="cf-bitable__bar">
         <span className="cf-bitable__meta">
-          {records.length} / {total ?? "…"} 行 · {fields.length} 列
+          {records.length} / {total ?? "…"} 行 · {fields.length} 列{readOnly ? " · 只读" : ""}
         </span>
         {online.length > 0 && (
           <span className="cf-bitable__online" title="在线成员">
             {online.length} 人在线
           </span>
         )}
-        <button className="cf-bitable__btn" onClick={() => void addRow()} type="button">
-          ＋ 添加记录
-        </button>
+        {!readOnly && (
+          <button className="cf-bitable__btn" onClick={() => void addRow()} type="button">
+            ＋ 添加记录
+          </button>
+        )}
       </div>
       {error && (
         <div className="cf-bitable__error" role="alert">
@@ -214,7 +246,7 @@ export function BitableGrid(props: BitableGridProps) {
                   <span className="cf-bitable__field-type">{f.type}</span>
                 </th>
               ))}
-              <th className="cf-bitable__actions-col" />
+              {!readOnly && <th className="cf-bitable__actions-col" />}
             </tr>
           </thead>
           <tbody>
@@ -227,7 +259,7 @@ export function BitableGrid(props: BitableGridProps) {
                     <td
                       className="cf-bitable__cell"
                       key={f.id}
-                      onDoubleClick={() => setEditing({ recordId: rec.id, fieldId: f.id, text })}
+                      onDoubleClick={() => { if (!readOnly) setEditing({ recordId: rec.id, fieldId: f.id, text }); }}
                     >
                       {isEditing ? (
                         <input
@@ -247,17 +279,19 @@ export function BitableGrid(props: BitableGridProps) {
                     </td>
                   );
                 })}
-                <td className="cf-bitable__actions-col">
-                  <button
-                    aria-label="删除记录"
-                    className="cf-bitable__del"
-                    onClick={() => void deleteRow(rec.id)}
-                    title="删除记录"
-                    type="button"
-                  >
-                    ×
-                  </button>
-                </td>
+                {!readOnly && (
+                  <td className="cf-bitable__actions-col">
+                    <button
+                      aria-label="删除记录"
+                      className="cf-bitable__del"
+                      onClick={() => void deleteRow(rec.id)}
+                      title="删除记录"
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

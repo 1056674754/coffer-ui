@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Coffer 主壳内嵌的内容中心 React 岛：文档(Plate)/电子表格(Univer)/幻灯片(pptx-viewer)/多维表格 + 飞书式新建菜单，构建为单文件 island.js + island.css。",
+  "description": "Coffer 主壳内嵌的内容中心 React 岛：文档(Plate)/电子表格(Univer)/幻灯片(pptx-viewer)/多维表格 + 飞书式新建菜单，构建为 ESM 入口 island.js + 按内容类型拆分的 chunks + island.css。",
   "scripts": {
-    "build": "esbuild src/main.tsx --bundle --format=iife --global-name=CofferUI --jsx=automatic --loader:.css=css --loader:.woff2=dataurl --loader:.woff=dataurl --loader:.ttf=dataurl --outdir=dist --minify",
+    "build": "esbuild src/main.tsx --bundle --format=esm --splitting --jsx=automatic --loader:.css=css --loader:.woff2=dataurl --loader:.woff=dataurl --loader:.ttf=dataurl --outdir=dist --entry-names=island --chunk-names=chunks/[name]-[hash] --minify",
     "typecheck": "tsc -p tsconfig.json --noEmit || true"
   },
   "dependencies": {

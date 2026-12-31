@@ -139,3 +139,41 @@ async fn sheet_rooms_are_isolated_and_persisted_in_db() {
     let maybe = tokio::time::timeout(Duration::from_millis(300), other.next()).await;
     assert!(maybe.is_err(), "roomB must not receive roomA broadcasts");
 }
+
+#[tokio::test]
+async fn sheet_welcome_includes_backlog_after_last_rev() {
+    let state = SheetCollabState::open_in_memory().unwrap();
+    let addr = spawn_sheet_server(state).await;
+
+    let mut a = connect(addr, "/ws/sheet/backlog").await.unwrap();
+    send(&mut a, json!({"t":"join","docId":"backlog","clientId":"a"})).await;
+    let wa = recv(&mut a).await;
+    assert_eq!(wa["rev"], 0);
+    assert_eq!(wa["changesets"].as_array().unwrap().len(), 0);
+
+    for (i, req) in ["r1", "r2"].iter().enumerate() {
+        send(&mut a, json!({"t":"cs","docId":"backlog","baseRev":i,"mutations":[{"id":"noop","params":{}}],"clientId":"a","reqId":req})).await;
+        let ack = recv(&mut a).await;
+        assert_eq!(ack["t"], "ack");
+        assert_eq!(ack["rev"], i as i64 + 1);
+    }
+
+    // lastRev=1 仅补发 rev=2
+    let mut b = connect(addr, "/ws/sheet/backlog").await.unwrap();
+    send(&mut b, json!({"t":"join","docId":"backlog","clientId":"b","lastRev":1})).await;
+    let wb = recv(&mut b).await;
+    assert_eq!(wb["rev"], 2);
+    let bcs = wb["changesets"].as_array().unwrap();
+    assert_eq!(bcs.len(), 1);
+    assert_eq!(bcs[0]["rev"], 2);
+
+    // 未携带 lastRev 时补发全部历史
+    let mut c = connect(addr, "/ws/sheet/backlog").await.unwrap();
+    send(&mut c, json!({"t":"join","docId":"backlog","clientId":"c"})).await;
+    let wc = recv(&mut c).await;
+    assert_eq!(wc["rev"], 2);
+    let ccs = wc["changesets"].as_array().unwrap();
+    assert_eq!(ccs.len(), 2);
+    assert_eq!(ccs[0]["rev"], 1);
+    assert_eq!(ccs[1]["rev"], 2);
+}

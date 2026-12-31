@@ -115,6 +115,9 @@ pub fn build_server(cfg: DocsCollabConfig, conn: Connection) -> Arc<Server> {
         address: cfg.address.clone(),
         stop_on_signals: false,
         config: Configuration {
+            // hocuspocu 的连接空闲计时若沿用默认 60s，长文档静置也会被断开；
+            // 这里显式放宽到 10 分钟（客户端仍会在网络异常时自动重连）。
+            timeout: 600_000,
             debounce: cfg.debounce_ms,
             max_debounce: cfg.max_debounce_ms,
             extensions: vec![store],

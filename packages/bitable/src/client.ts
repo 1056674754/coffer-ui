@@ -139,34 +139,78 @@ export interface BitableLiveOptions {
   readonly onStatus?: (status: "connecting" | "open" | "closed") => void;
 }
 
-/** Thin live-events client for `/ws/bitable/:tableId`. */
+/** Thin live-events client for `/ws/bitable/:tableId` with automatic reconnect. */
 export function connectBitableLive(options: BitableLiveOptions): { close: () => void; sendPresence: (p: { row?: number; col?: number; userName?: string }) => void } {
   const Impl = options.WebSocketImpl ?? (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
   if (!Impl) throw new Error("No WebSocket implementation available");
   const sep = options.wsUrl.includes("?") ? "&" : "?";
   const url = options.token ? `${options.wsUrl}${sep}token=${encodeURIComponent(options.token)}` : options.wsUrl;
-  options.onStatus?.("connecting");
-  const ws = new Impl(url);
-  ws.onopen = () => options.onStatus?.("open");
-  ws.onclose = () => options.onStatus?.("closed");
-  ws.onmessage = (event: MessageEvent) => {
-    let msg: Record<string, unknown>;
+  let ws: WebSocket | null = null;
+  let stopped = false;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const schedule = () => {
+    if (stopped) return;
+    const delay = Math.min(5000, 300 * 2 ** attempt);
+    attempt += 1;
+    timer = setTimeout(() => { timer = null; open(); }, delay);
+  };
+
+  const open = () => {
+    if (stopped) return;
+    options.onStatus?.("connecting");
+    let sock: WebSocket;
     try {
-      msg = JSON.parse(typeof event.data === "string" ? event.data : String(event.data)) as Record<string, unknown>;
+      sock = new Impl(url);
     } catch {
+      options.onStatus?.("closed");
+      schedule();
       return;
     }
-    const type = String(msg.type ?? "");
-    if (type === "event" && msg.tableId === options.tableId) {
-      options.onEvent(msg as unknown as LiveEvent);
-    } else if (type === "presence" || type === "presence.join" || type === "presence.leave") {
-      options.onPresence?.(msg as unknown as PresenceMessage);
-    }
+    ws = sock;
+    sock.onopen = () => {
+      if (ws !== sock) return;
+      attempt = 0;
+      options.onStatus?.("open");
+    };
+    sock.onclose = () => {
+      if (ws !== sock) return;
+      ws = null;
+      options.onStatus?.("closed");
+      schedule();
+    };
+    sock.onerror = () => {
+      /* onclose follows */
+    };
+    sock.onmessage = (event: MessageEvent) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(typeof event.data === "string" ? event.data : String(event.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = String(msg.type ?? "");
+      if (type === "event" && msg.tableId === options.tableId) {
+        options.onEvent(msg as unknown as LiveEvent);
+      } else if (type === "presence" || type === "presence.join" || type === "presence.leave") {
+        options.onPresence?.(msg as unknown as PresenceMessage);
+      }
+    };
   };
+
+  open();
   return {
-    close: () => ws.close(),
+    close: () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const sock = ws;
+      ws = null;
+      try { sock?.close(); } catch { /* noop */ }
+    },
     sendPresence: (p) => {
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: "presence", ...p }));
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "presence", ...p }));
     },
   };
 }

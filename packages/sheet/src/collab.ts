@@ -8,7 +8,7 @@ import type { CollabRole } from "@coffer-ui/core";
  *   { t: "cs", docId, baseRev, mutations, clientId, reqId }   (changeset)
  *   { t: "resync", docId, fromRev }
  * Server → client:
- *   { t: "welcome", rev, snapshot? }                      rev = latest rev at join
+ *   { t: "welcome", rev, snapshot?, changesets? }         rev = latest rev at join; changesets = backlog after lastRev
  *   { t: "cs", changeset: { rev, baseRev, mutations, clientId } }
  *   { t: "ack", reqId, rev }
  *   { t: "rej", reqId, rev, reason }                      client must resync from rev
@@ -49,7 +49,9 @@ export interface SheetCollabOptions {
   readonly clientId?: string;
   readonly userName?: string;
   readonly WebSocketImpl?: typeof WebSocket;
-  readonly onChangeset: (changeset: SheetChangeset) => void;
+  /** 本地 blob 对应的协同 rev；重连/刷新时服务端会据此在 welcome 里回放增量。 */
+  readonly initialRev?: number;
+  readonly onChangeset: (changeset: SheetChangeset) => void | Promise<void>;
   readonly onStatus?: (status: SheetCollabStatus) => void;
   readonly onPresence?: (msg: PresenceMessage) => void;
   readonly reconnect?: boolean;
@@ -65,7 +67,7 @@ export interface PresenceMessage {
 }
 
 type ServerMessage =
-  | { t: "welcome"; rev: number; snapshot?: unknown }
+  | { t: "welcome"; rev: number; snapshot?: unknown; changesets?: SheetChangeset[] }
   | { t: "cs"; changeset: SheetChangeset }
   | { t: "ack"; reqId: string; rev: number }
   | { t: "rej"; reqId: string; rev: number; reason: string }
@@ -87,6 +89,8 @@ export class SheetCollabClient {
   private status: SheetCollabStatus = "closed";
   private rev = 0;
   private reqSeq = 0;
+  /** 串行执行远端 changeset 回放，避免异步 apply 乱序。 */
+  private chain: Promise<void> = Promise.resolve();
   private readonly pending: Pending[] = [];
   private closedByUser = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -95,6 +99,7 @@ export class SheetCollabClient {
   constructor(opts: SheetCollabOptions) {
     this.opts = opts;
     this.clientId = opts.clientId ?? `c-${Math.random().toString(36).slice(2, 10)}`;
+    this.rev = Math.max(0, opts.initialRev ?? 0);
   }
 
   get currentRev(): number {
@@ -159,6 +164,7 @@ export class SheetCollabClient {
           clientId: this.clientId,
           role: this.opts.role ?? "editor",
           userName: this.opts.userName,
+          lastRev: this.rev,
         }),
       );
     };
@@ -202,21 +208,48 @@ export class SheetCollabClient {
     );
   }
 
+  private enqueue(task: () => Promise<void> | void): void {
+    this.chain = this.chain.then(task).catch((err) => {
+      console.error("[sheet-collab] apply remote changeset failed", err);
+    });
+  }
+
+  private async replay(changesets: readonly SheetChangeset[]): Promise<void> {
+    for (const cs of changesets) {
+      if (cs.rev <= this.rev) continue;
+      if (cs.clientId === this.clientId) {
+        // 本客户端自己提交的变更已在本地应用过，回放时跳过，避免重复插入行/列。
+        this.rev = Math.max(this.rev, cs.rev);
+        continue;
+      }
+      await this.opts.onChangeset(cs);
+      this.rev = Math.max(this.rev, cs.rev);
+    }
+  }
+
   private handle(msg: ServerMessage, ws: WebSocket): void {
     switch (msg.t) {
-      case "welcome":
-        this.rev = msg.rev;
-        this.reconnectAttempt = 0;
-        this.setStatus("synced");
-        // Re-send anything queued while offline (or while syncing).
-        if (this.pending.length > 0) {
-          const queued = this.pending.splice(0, this.pending.length);
-          for (const item of queued) this.flush(item.mutations);
-        }
+      case "welcome": {
+        const backlog = msg.changesets ?? [];
+        // 先按序回放 welcome 里自 lastRev 以来的全部远端增量，再标记 synced 并冲刷离线队列。
+        this.enqueue(async () => {
+          await this.replay(backlog);
+          this.rev = Math.max(this.rev, msg.rev);
+          this.reconnectAttempt = 0;
+          this.setStatus("synced");
+          if (this.pending.length > 0) {
+            const queued = this.pending.splice(0, this.pending.length);
+            for (const item of queued) this.flush(item.mutations);
+          }
+        });
         break;
+      }
       case "cs": {
-        this.rev = Math.max(this.rev, msg.changeset.rev);
-        this.opts.onChangeset(msg.changeset);
+        const cs = msg.changeset;
+        this.enqueue(async () => {
+          if (cs.rev <= this.rev) return;
+          await this.replay([cs]);
+        });
         break;
       }
       case "ack":
@@ -228,12 +261,13 @@ export class SheetCollabClient {
         this.rev = msg.rev;
         ws.send(JSON.stringify({ t: "resync", docId: this.opts.docId, fromRev: this.rev }));
         break;
-      case "resync":
-        for (const cs of msg.changesets) {
-          this.rev = Math.max(this.rev, cs.rev);
-          this.opts.onChangeset(cs);
-        }
+      case "resync": {
+        const list = msg.changesets;
+        this.enqueue(async () => {
+          await this.replay(list);
+        });
         break;
+      }
       case "presence":
         this.opts.onPresence?.({
           clientId: msg.clientId,

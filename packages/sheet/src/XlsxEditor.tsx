@@ -216,10 +216,12 @@ export type XlsxEditorProps = {
   /** 本地 mutation（单元格编辑等）→ 宿主提交到协同房间；来自对端的回放不会触发 */
   onLocalMutations?: (mutations: XlsxEditorMutation[]) => void;
   onReady?: (handle: XlsxEditorHandle) => void;
+  /** 只读态（归档项目、文档阅读模式等）：禁止编辑/协同/保存，保留选择、滚动与查看。 */
+  readonly readOnly?: boolean;
   readonly className?: string;
 };
 
-export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, className }: XlsxEditorProps) {
+export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className }: XlsxEditorProps) {
   const containerId = useRef(`${CONTAINER_PREFIX}${Date.now()}_${containerSeq++}`);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const univerApiRef = useRef<any>(null);
@@ -232,6 +234,8 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
   onSaveRef.current = onSave;
   const onLocalMutationsRef = useRef(onLocalMutations);
   onLocalMutationsRef.current = onLocalMutations;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const commandServiceRef = useRef<any>(null);
 
   useEffect(() => {
@@ -304,6 +308,11 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
         }
         univerAPI.createWorkbook(snapshot as never);
         univerApiRef.current = univerAPI;
+        try {
+          univerAPI.getActiveWorkbook?.()?.setEditable?.(!readOnlyRef.current);
+        } catch {
+          /* 权限 API 不可用时仍由输入层与保存层兜底 */
+        }
 
         // 只有滚动条的“虚拟范围”按需增长，工作表本身始终是 1,048,576 × 16,384：
         // 初始 ScrollBar content 只取当前视口 + 少量余量（滑块接近满格，类似 WPS 新表）；
@@ -456,6 +465,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
             commandServiceRef.current = commandService;
             commandService.onMutationExecutedForCollab((info: any, options: any) => {
               if (options?.fromCollab) return;
+              if (readOnlyRef.current) return;
               if (!info || typeof info.id !== "string" || info.params == null) return;
               // 只同步工作簿内容/结构的 mutation：富文本编辑器的内部 doc 缓冲与公式
               // 计算进度属于本机 UI 状态，不适合跨端重放（会干扰对端选区/编辑态）。
@@ -494,7 +504,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
 
   const handleSave = async (manual = false) => {
     const apiRef = univerApiRef.current;
-    if (!apiRef || savingRef.current) return;
+    if (!apiRef || savingRef.current || readOnlyRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setSaveNote("");
@@ -514,6 +524,16 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
       if (manual) window.setTimeout(() => setSaveNote(""), 2600);
     }
   };
+
+  // 只读态切换（例如文档在编辑/阅读模式间切换）：直接切换 Univer 工作簿可编辑权限。
+  useEffect(() => {
+    if (booting || bootError) return;
+    try {
+      univerApiRef.current?.getActiveWorkbook?.()?.setEditable?.(!readOnly);
+    } catch {
+      /* noop */
+    }
+  }, [readOnly, booting, bootError]);
 
   // 自动保存防抖入口:命令执行后 2s 落盘(内容连续变更只在停顿后存一次)
   const autoTimerRef = useRef<number | undefined>(undefined);
@@ -573,7 +593,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, cl
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "s" || e.key === "S")) {
         e.preventDefault();
-        void handleSave(true);
+        if (!readOnlyRef.current) void handleSave(true);
       }
     };
     window.addEventListener("keydown", onKey);

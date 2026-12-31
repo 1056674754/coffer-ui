@@ -1,4 +1,4 @@
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import type * as Y from "yjs";
 
 /**
@@ -52,6 +52,27 @@ type KbHocuspocusOptions = {
   readonly onPresenceChange?: (others: string[], total: number) => void;
 };
 
+
+/** Hocuspocus wire message: varString(documentName) + varUint(MessageType.QueryAwareness=3). */
+function encodeQueryAwareness(documentName: string): Uint8Array {
+  const name = new TextEncoder().encode(documentName);
+  const bytes: number[] = [];
+  if (name.length < 128) {
+    bytes.push(name.length);
+  } else {
+    bytes.push(127);
+    let n = name.length;
+    while (n > 127) {
+      bytes.push((n & 127) | 128);
+      n >>>= 7;
+    }
+    bytes.push(n);
+  }
+  for (const b of name) bytes.push(b);
+  bytes.push(3);
+  return new Uint8Array(bytes);
+}
+
 export class KbHocuspocusProvider extends HocuspocusProvider {
   readonly type = "kb-hocuspocus";
   readonly isLocalPersistence = false;
@@ -63,8 +84,14 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
   private readonly presenceHandler: (payload: { states: Array<Record<string, any>> }) => void;
 
   constructor(options: KbHocuspocusOptions) {
-    super({
+    // 自建并手动连接底层 WebSocket：HocuspocusProvider 内部自动创建的实例会
+    // 在构造/attach 间重复触发 connect，导致首连在 ~1s 后被重建、在线成员丢失。
+    const websocketProvider = new HocuspocusProviderWebsocket({
       url: options.wsUrl,
+      autoConnect: false,
+    });
+    super({
+      websocketProvider,
       name: options.docId,
       token: options.token,
       document: options.document,
@@ -77,7 +104,15 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
         options.onStatusChange?.("offline");
       },
       onSynced: ({ state }) => {
-        if (state) options.onSynced?.();
+        if (!state) return;
+        // hocuspocu 只在连接初始化时推送一次已有 awareness；若对方稍后才连上/重连，
+        // 主动请求一次全量 awareness，避免在线成员只能单向看见。
+        try {
+          this.configuration.websocketProvider.send(encodeQueryAwareness(options.docId));
+        } catch {
+          /* 连接已断开时忽略，重连后的 synced 会再次请求 */
+        }
+        options.onSynced?.();
       },
       onAuthenticationFailed: () => {
         // 服务端拒绝后 socket 不会立即关闭,websocket provider 还会按退避重连;
@@ -89,6 +124,8 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
       },
     });
     options.onStatusChange?.("connecting");
+    this.attach();
+    websocketProvider.connect();
     const localClientId = this.awareness?.clientID;
     this.presenceHandler = ({ states }: { states: Array<Record<string, any>> }) => {
       const others: string[] = [];
@@ -113,7 +150,10 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
 
   override destroy(): void {
     this.off("awarenessUpdate", this.presenceHandler);
+    const websocketProvider = this.configuration.websocketProvider;
     super.destroy();
+    // manageSocket=false（外部传入 websocketProvider），需自行释放底层连接。
+    websocketProvider.destroy();
   }
 
   /** socket 级连接读数(附加诊断,页面提示以 onStatusChange 状态机为准) */

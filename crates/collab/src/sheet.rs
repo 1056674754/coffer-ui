@@ -143,6 +143,8 @@ async fn handle_socket(socket: WebSocket, doc_id: String, state: SheetCollabStat
     let mut rx = room.tx.subscribe();
     let mut joined = false;
     let mut my_client_id = String::new();
+    // 本次 welcome 已经下发的最高 rev：广播里 <= 该值的 changeset 不再重复投递。
+    let mut joined_rev: i64 = -1;
 
     loop {
         tokio::select! {
@@ -161,8 +163,18 @@ async fn handle_socket(socket: WebSocket, doc_id: String, state: SheetCollabStat
                         }
                         my_client_id = value.get("clientId").and_then(Value::as_str).unwrap_or_default().to_string();
                         joined = true;
-                        let rev = *room.rev.lock().await;
-                        let welcome = json!({"t":"welcome","rev":rev,"docId":doc_id});
+                        // 客户端带上本地 blob 对应的 sheet rev（lastRev），welcome 直接下发其后的完整增量，
+                        // 刷新/重连/离线恢复时无需再单独 resync 就能补齐远端变更。
+                        let last_rev = value.get("lastRev").and_then(Value::as_i64).unwrap_or(0).max(0);
+                        let (rev, changesets) = {
+                            let rev_guard = room.rev.lock().await;
+                            let rev = *rev_guard;
+                            let from_rev = last_rev.min(rev);
+                            let changesets = load_changesets(&state.inner.conn, &doc_id, from_rev).await;
+                            (rev, changesets)
+                        };
+                        joined_rev = rev;
+                        let welcome = json!({"t":"welcome","rev":rev,"docId":doc_id,"changesets":changesets});
                         if sink.send(Message::Text(welcome.to_string().into())).await.is_err() { break; }
                     }
                     "cs" if joined => {
@@ -216,6 +228,10 @@ async fn handle_socket(socket: WebSocket, doc_id: String, state: SheetCollabStat
                             let from = v.get("clientId").and_then(Value::as_str)
                                 .or_else(|| v.pointer("/changeset/clientId").and_then(Value::as_str));
                             if from == Some(my_client_id.as_str()) && !my_client_id.is_empty() { continue; }
+                            if v.get("t").and_then(Value::as_str) == Some("cs") {
+                                let cs_rev = v.pointer("/changeset/rev").and_then(Value::as_i64).unwrap_or(0);
+                                if cs_rev <= joined_rev { continue; }
+                            }
                         }
                         if sink.send(Message::Text(text.into())).await.is_err() { break; }
                     }
