@@ -11,6 +11,8 @@ export interface BitableGridProps {
   readonly live?: { readonly wsUrl: string; readonly token?: string };
   readonly pageSize?: number;
   readonly className?: string;
+  /** Online presence callback: other users' names + total (including local). */
+  readonly onPresenceChange?: (names: string[], total: number) => void;
 }
 
 type Editing = { recordId: number; fieldId: string; text: string };
@@ -45,7 +47,7 @@ function parseCell(field: BitableField, text: string): unknown {
  * + live record events + optimistic-concurrency cell edits.
  */
 export function BitableGrid(props: BitableGridProps) {
-  const { client, tableId, userName, live, pageSize = 50, className } = props;
+  const { client, tableId, userName, live, pageSize = 50, className, onPresenceChange } = props;
   const [fields, setFields] = useState<BitableField[]>([]);
   const [records, setRecords] = useState<BitableRecord[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -82,17 +84,27 @@ export function BitableGrid(props: BitableGridProps) {
 
   useEffect(() => {
     if (!live) return;
-    const conn = connectBitableLive({
+    let conn: ReturnType<typeof connectBitableLive> | null = null;
+    conn = connectBitableLive({
       wsUrl: `${live.wsUrl.replace(/\/+$/, "")}/${encodeURIComponent(tableId)}`,
       tableId,
       token: live.token,
+      onStatus: (status) => {
+        if (status === "open" && userName) conn?.sendPresence({ userName });
+      },
       onEvent: (event) => {
         if (event.kind.startsWith("record.")) setRecords((prev) => applyLiveEvent(prev, event));
         else if (event.kind.startsWith("field.")) void loadFirstPage();
       },
       onPresence: (p) => {
         if (p.type === "presence.leave") setOnline((prev) => prev.filter((x) => x.clientId !== p.clientId));
-        else {
+        else if (p.type === "presence.join") {
+          if (!p.userName) return;
+          setOnline((prev) => {
+            const rest = prev.filter((x) => x.clientId !== p.clientId);
+            return [...rest, p];
+          });
+        } else {
           setOnline((prev) => {
             const rest = prev.filter((x) => x.clientId !== p.clientId);
             return [...rest, p];
@@ -100,8 +112,18 @@ export function BitableGrid(props: BitableGridProps) {
         }
       },
     });
-    return () => conn.close();
-  }, [live, loadFirstPage, tableId]);
+    return () => conn?.close();
+  }, [live, loadFirstPage, tableId, userName]);
+
+  const presenceKeyRef = useRef("");
+  useEffect(() => {
+    if (!onPresenceChange) return;
+    const names = Array.from(new Set(online.map((x) => x.userName || "").filter((n) => n && n !== userName)));
+    const key = `${online.length}|${names.join("\u0001")}`;
+    if (presenceKeyRef.current === key) return;
+    presenceKeyRef.current = key;
+    onPresenceChange(names, Math.max(1, online.length));
+  }, [online, onPresenceChange, userName]);
 
   const loadMore = useCallback(async () => {
     if (cursor === null) return;

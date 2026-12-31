@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,6 +12,8 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::BitableState;
+
+static NEXT_WS_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// In-process fan-out for bitable live events (`/ws/bitable/:tableId`).
 #[derive(Clone)]
@@ -65,7 +68,7 @@ pub async fn ws_handler(
 async fn handle_socket(socket: WebSocket, table_id: String, state: Arc<BitableState>) {
     let (mut sink, mut stream) = socket.split();
     let mut rx = state.hub.subscribe();
-    let client_id = format!("c-{}", std::process::id());
+    let client_id = format!("c-{}-{}", std::process::id(), NEXT_WS_CLIENT_ID.fetch_add(1, Ordering::Relaxed));
     let hello = json!({ "type": "hello", "tableId": table_id, "clientId": client_id });
     if sink.send(Message::Text(hello.to_string().into())).await.is_err() {
         return;

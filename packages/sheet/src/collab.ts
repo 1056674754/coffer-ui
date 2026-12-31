@@ -61,6 +61,7 @@ export interface PresenceMessage {
   readonly row?: number;
   readonly col?: number;
   readonly userName?: string;
+  readonly leaving?: boolean;
 }
 
 type ServerMessage =
@@ -70,6 +71,7 @@ type ServerMessage =
   | { t: "rej"; reqId: string; rev: number; reason: string }
   | { t: "resync"; changesets: SheetChangeset[] }
   | { t: "presence"; clientId: string; sheetId?: string; row?: number; col?: number; userName?: string }
+  | { t: "presence.leave"; clientId: string }
   | { t: "error"; message: string };
 
 interface Pending {
@@ -240,6 +242,9 @@ export class SheetCollabClient {
           col: msg.col,
           userName: msg.userName,
         });
+        break;
+      case "presence.leave":
+        this.opts.onPresence?.({ clientId: msg.clientId, leaving: true });
         break;
       case "error":
         if (/auth|token|forbidden|unauthorized/i.test(msg.message)) this.setStatus("rejected");

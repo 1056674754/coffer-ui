@@ -225,6 +225,9 @@ async fn handle_socket(socket: WebSocket, doc_id: String, state: SheetCollabStat
             }
         }
     }
+    if joined && !my_client_id.is_empty() {
+        let _ = room.tx.send(json!({"t":"presence.leave","clientId": my_client_id}).to_string());
+    }
 }
 
 async fn load_changesets(conn: &Mutex<Connection>, doc_id: &str, from_rev: i64) -> Vec<Value> {

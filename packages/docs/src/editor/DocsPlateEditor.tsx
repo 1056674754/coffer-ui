@@ -122,6 +122,11 @@ export type DocsRemoteCollaboration = {
   readonly onCloudStatusChange?: (status: KbCloudStatus) => void;
   /** 正文变更防抖后的纯文本回调;页面负责 PUT /api/kb-docs/:id/digest 与重试 */
   readonly onDigestDue?: (plainText: string) => void;
+  /** 当前用户显示名（用于协同在线成员） */
+  readonly userName?: string;
+  readonly userColor?: string;
+  /** 在线成员回调：others 为其他在线成员名称（去重），total 含本机 */
+  readonly onPresenceChange?: (others: string[], total: number) => void;
   /** 测试 seam:默认仍创建真实 Hocuspocus provider */
   readonly createProvider?: (options: {
     readonly wsUrl: string;
@@ -130,6 +135,9 @@ export type DocsRemoteCollaboration = {
     readonly document: Y.Doc;
     readonly onStatusChange?: (status: KbCloudStatus) => void;
     readonly onSynced?: () => void;
+    readonly userName?: string;
+    readonly userColor?: string;
+    readonly onPresenceChange?: (others: string[], total: number) => void;
   }) => { destroy: () => void; waitForInitialSync?: boolean };
 };
 
@@ -438,6 +446,9 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
             document: ydoc,
             onStatusChange: remote.onCloudStatusChange,
             onSynced: markInitialSyncComplete,
+            userName: remote.userName,
+            userColor: remote.userColor,
+            onPresenceChange: remote.onPresenceChange,
           })
           : new KbHocuspocusProvider({
             wsUrl: remote.wsUrl,
@@ -446,6 +457,9 @@ function DocsPlateEditorRuntime(props: DocsPlateEditorProps & { readonly runtime
             document: ydoc,
             onStatusChange: remote.onCloudStatusChange,
             onSynced: markInitialSyncComplete,
+            userName: remote.userName,
+            userColor: remote.userColor,
+            onPresenceChange: remote.onPresenceChange,
           });
         if (remoteProvider.waitForInitialSync) {
           await Promise.race([

@@ -46,6 +46,10 @@ type KbHocuspocusOptions = {
   readonly document: Y.Doc;
   readonly onStatusChange?: (status: KbCloudStatus) => void;
   readonly onSynced?: () => void;
+  readonly userName?: string;
+  readonly userColor?: string;
+  /** Online peers (excluding local); total includes local when connected. */
+  readonly onPresenceChange?: (others: string[], total: number) => void;
 };
 
 export class KbHocuspocusProvider extends HocuspocusProvider {
@@ -55,6 +59,8 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
 
   /** denied 锁存:一旦鉴权被拒,后续 socket 事件不得把状态覆盖回 offline */
   private denied = false;
+  private presenceKey = "";
+  private readonly presenceHandler: (payload: { states: Array<Record<string, any>> }) => void;
 
   constructor(options: KbHocuspocusOptions) {
     super({
@@ -83,6 +89,31 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
       },
     });
     options.onStatusChange?.("connecting");
+    const localClientId = this.awareness?.clientID;
+    this.presenceHandler = ({ states }: { states: Array<Record<string, any>> }) => {
+      const others: string[] = [];
+      for (const st of states || []) {
+        const cid = st?.clientId ?? st?.clientID;
+        if (localClientId != null && cid === localClientId) continue;
+        const name = typeof st?.user?.name === "string" ? st.user.name.trim() : "";
+        if (name && !others.includes(name)) others.push(name);
+      }
+      const total = Math.max(1, Array.isArray(states) ? states.length : 1);
+      const key = `${total}|${others.join("\u0001")}`;
+      if (key === this.presenceKey) return;
+      this.presenceKey = key;
+      options.onPresenceChange?.(others, total);
+    };
+    if (options.userName) {
+      this.setAwarenessField("user", { name: options.userName, color: options.userColor || "#4d80ff" });
+    }
+    this.on("awarenessUpdate", this.presenceHandler);
+    options.onPresenceChange?.([], 1);
+  }
+
+  override destroy(): void {
+    this.off("awarenessUpdate", this.presenceHandler);
+    super.destroy();
   }
 
   /** socket 级连接读数(附加诊断,页面提示以 onStatusChange 状态机为准) */

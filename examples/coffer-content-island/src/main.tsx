@@ -41,6 +41,13 @@ export interface ContentItem {
   updatedMs: number;
 }
 
+export interface PresenceInfo {
+  /** 其他在线成员名称（去重） */
+  names: string[];
+  /** 在线总人数（含本机；0 表示离线/未知） */
+  count: number;
+}
+
 export interface MountOptions {
   projectId: number;
   archived?: boolean;
@@ -51,6 +58,8 @@ export interface MountOptions {
   hideSidebar?: boolean;
   /** 精简编辑区外壳：不渲染标题头和协同状态条（由宿主标签页等承载） */
   hideChrome?: boolean;
+  /** 在线成员变化回调（宿主用它把在线状态压缩到标签页） */
+  onPresence?: (info: PresenceInfo) => void;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -99,8 +108,8 @@ function sortTree(items: ContentItem[]): ContentItem[] {
 }
 
 /* ---------------- 文档（Plate + Hocuspocus） ---------------- */
-function DocPane(props: { pid: number; item: ContentItem; docsPort: number; readOnly: boolean; userName: string; hideChrome?: boolean }) {
-  const { pid, item, docsPort, readOnly, userName, hideChrome = false } = props;
+function DocPane(props: { pid: number; item: ContentItem; docsPort: number; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
+  const { pid, item, docsPort, readOnly, userName, hideChrome = false, onPresence } = props;
   const [syncState, setSyncState] = useState("loading");
   const [cloud, setCloud] = useState("connecting");
   // 回调必须保持引用稳定：DocsPlateEditorRuntime 的初始化 effect 依赖 onSyncStateChange，
@@ -113,12 +122,14 @@ function DocPane(props: { pid: number; item: ContentItem; docsPort: number; read
       token: "",
       snapshot: null,
       initialPlainText: null as string | null,
+      userName,
+      onPresenceChange: (others: string[], total: number) => onPresence?.({ names: others, count: total }),
       onCloudStatusChange: (status: string) => setCloud(status),
       onDigestDue: (plainText: string) => {
         void api(`/api/projects/${pid}/content/${item.id}/text`, { method: "PUT", body: JSON.stringify({ plaintext: plainText }) }).catch(() => {});
       },
     }),
-    [docsPort, item.id, item.room, pid],
+    [docsPort, item.id, item.room, pid, userName, onPresence],
   );
   return (
     <div className="cfcx-doc-pane">
@@ -141,8 +152,8 @@ function DocPane(props: { pid: number; item: ContentItem; docsPort: number; read
 }
 
 /* ---------------- 电子表格（Univer + changeset 房间） ---------------- */
-function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean }) {
-  const { pid, item, readOnly, userName, hideChrome = false } = props;
+function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
+  const { pid, item, readOnly, userName, hideChrome = false, onPresence } = props;
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
   const [err, setErr] = useState("");
   const [collabState, setCollabState] = useState("connecting");
@@ -150,6 +161,8 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
   const [peers, setPeers] = useState<string[]>([]);
   const clientRef = useRef<SheetCollabClient | null>(null);
   const handleRef = useRef<any>(null);
+  const seenPeersRef = useRef<Set<string>>(new Set());
+  const peerClientsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
@@ -172,10 +185,25 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
       clientId: `c-${Math.random().toString(36).slice(2, 8)}`,
       role: "editor",
       userName,
-      onStatus: (s) => setCollabState(s),
+      onStatus: (s) => {
+        setCollabState(s);
+        if (s === "synced" && userName) {
+          setTimeout(() => clientRef.current?.sendPresence({ userName }), 0);
+        }
+      },
       onPresence: (p) => {
+        if (p.leaving) {
+          peerClientsRef.current.delete(p.clientId);
+          setPeers(Array.from(new Set(peerClientsRef.current.values())));
+          return;
+        }
         if (!p.userName) return;
-        setPeers((prev) => (prev.includes(p.userName!) ? prev : [...prev, p.userName!]));
+        if (p.userName !== userName && !seenPeersRef.current.has(p.clientId + ":" + p.userName)) {
+          seenPeersRef.current.add(p.clientId + ":" + p.userName);
+          setTimeout(() => clientRef.current?.sendPresence({ userName }), 0);
+        }
+        peerClientsRef.current.set(p.clientId, p.userName);
+        setPeers(Array.from(new Set(peerClientsRef.current.values())));
       },
       onChangeset: (cs) => {
         // 服务端广播给房间全部连接（含发起者）：自己的 changeset 跳过回放。
@@ -188,8 +216,14 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
     });
     client.connect();
     clientRef.current = client;
-    return () => { client.close(); clientRef.current = null; };
+    return () => { client.close(); clientRef.current = null; seenPeersRef.current.clear(); peerClientsRef.current.clear(); };
   }, [item.room, readOnly, userName]);
+
+  useEffect(() => {
+    const others = Array.from(new Set(peers.filter((p) => p && p !== userName)));
+    const total = Math.max(1, Array.from(new Set([userName, ...peers].filter(Boolean))).length);
+    onPresence?.({ names: others, count: total });
+  }, [peers, userName, onPresence]);
 
   const lastRev = useRef(0);
   useEffect(() => {
@@ -228,12 +262,13 @@ function SheetPane(props: { pid: number; item: ContentItem; readOnly: boolean; u
 }
 
 /* ---------------- 幻灯片（pptx-viewer + y-websocket） ---------------- */
-function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean }) {
-  const { pid, item, readOnly, userName, hideChrome = false } = props;
+function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
+  const { pid, item, readOnly, userName, hideChrome = false, onPresence } = props;
   const [bytes, setBytes] = useState<Uint8Array | null | undefined>(undefined);
   const [err, setErr] = useState("");
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,6 +293,27 @@ function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; 
     }),
     [bytes, item.id, item.room, pid, readOnly],
   );
+
+  useEffect(() => {
+    if (!bytes) return;
+    const el = boxRef.current;
+    if (!el) return;
+    let last = "";
+    const read = () => {
+      const st = el.querySelector('[data-testid="collaboration-status"]');
+      const text = (st?.textContent || st?.getAttribute("aria-label") || "").trim();
+      const m = text.match(/(\d+)/);
+      const count = m ? Math.max(1, parseInt(m[1], 10)) : 1;
+      const key = String(count);
+      if (key === last) return;
+      last = key;
+      onPresence?.({ names: [], count });
+    };
+    const mo = new MutationObserver(read);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    read();
+    return () => mo.disconnect();
+  }, [bytes, onPresence]);
 
   const onPick = async (file: File) => {
     setUploading(true);
@@ -290,7 +346,7 @@ function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; 
       {hideChrome ? (err ? <div className="cfcx-inline-err">{err}</div> : null) : (
         <div className="cfcx-bar"><span className="cfcx-muted">Yjs 实时协同 · {userName}{readOnly ? "（只读）" : ""}</span>{err ? <span className="cfcx-error">{err}</span> : null}</div>
       )}
-      <div className="cfcx-slides">
+      <div className="cfcx-slides" ref={boxRef}>
         <SlidesEditor host={host as any} assetId={item.room} userName={userName} role={readOnly ? "viewer" : "editor"} onError={(m: string) => setErr(m)} />
       </div>
     </div>
@@ -298,8 +354,8 @@ function SlidesPane(props: { pid: number; item: ContentItem; readOnly: boolean; 
 }
 
 /* ---------------- 多维表格（coffer-bitable） ---------------- */
-function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; onMeta: (meta: Record<string, unknown>) => Promise<void>; hideChrome?: boolean }) {
-  const { pid, item, userName, onMeta, hideChrome = false } = props;
+function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean; userName: string; onMeta: (meta: Record<string, unknown>) => Promise<void>; hideChrome?: boolean; onPresence?: (info: PresenceInfo) => void }) {
+  const { pid, item, userName, onMeta, hideChrome = false, onPresence } = props;
   const [tableId, setTableId] = useState<string | null>(typeof item.meta.bitableTableId === "string" ? (item.meta.bitableTableId as string) : null);
   const [err, setErr] = useState("");
   const client = useMemo(() => new BitableClient({ baseUrl: "" }), []);
@@ -331,7 +387,7 @@ function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean;
         <div className="cfcx-bar"><span className="cfcx-muted">实时协同 · {userName} · /api/bitable 项目 {pid}</span></div>
       )}
       <div className="cfcx-bitable">
-        <BitableGrid client={client} tableId={tableId} userName={userName} live={{ wsUrl: wsOrigin("/ws/bitable") }} />
+        <BitableGrid client={client} tableId={tableId} userName={userName} live={{ wsUrl: wsOrigin("/ws/bitable") }} onPresenceChange={(names, total) => onPresence?.({ names, count: total })} />
       </div>
     </div>
   );
@@ -340,7 +396,7 @@ function BitablePane(props: { pid: number; item: ContentItem; readOnly: boolean;
 /* ---------------- 工作区 ---------------- */
 function ContentWorkspace(props: { opts: MountOptions }) {
   const { opts } = props;
-  const { projectId: pid, archived = false, userName = "", hideSidebar = false, hideChrome = false } = opts;
+  const { projectId: pid, archived = false, userName = "", hideSidebar = false, hideChrome = false, onPresence } = opts;
   const [items, setItems] = useState<ContentItem[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [docsPort, setDocsPort] = useState<number>(8732);
@@ -473,9 +529,9 @@ function ContentWorkspace(props: { opts: MountOptions }) {
               </header>
             )}
             <div className="cfcx-body">
-              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} hideChrome={hideChrome} /> : null}
-              {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} /> : null}
-              {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} /> : null}
+              {current.kind === "doc" ? <DocPane key={current.id} pid={pid} item={current} docsPort={docsPort} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
+              {current.kind === "sheet" ? <SheetPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
+              {current.kind === "slides" ? <SlidesPane key={current.id} pid={pid} item={current} readOnly={archived} userName={userName} hideChrome={hideChrome} onPresence={onPresence} /> : null}
               {current.kind === "table" ? (
                 <BitablePane
                   key={current.id}
@@ -488,6 +544,7 @@ function ContentWorkspace(props: { opts: MountOptions }) {
                     await refresh();
                   }}
                   hideChrome={hideChrome}
+                  onPresence={onPresence}
                 />
               ) : null}
             </div>
