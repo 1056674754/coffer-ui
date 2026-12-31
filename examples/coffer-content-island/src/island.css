@@ -126,6 +126,7 @@
 
 /* 文档内嵌幻灯片：只保留放映画布，隐藏编辑器工具栏/缩略图/属性面板/备注与状态栏（完整编辑器仍在标签页里） */
 .cfcx-embed-pane .cfcx-slides [role="toolbar"],
+.cfcx-embed-pane .cfcx-slides .cf-slides__footer,
 .cfcx-embed-pane .cfcx-slides aside[role="navigation"],
 .cfcx-embed-pane .cfcx-slides [role="complementary"],
 .cfcx-embed-pane .cfcx-slides [role="separator"] {

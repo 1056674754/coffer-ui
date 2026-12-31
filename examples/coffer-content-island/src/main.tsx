@@ -58,7 +58,7 @@ function ensureSlidesI18n(mod: SlidesModule) {
   void i18next.use(initReactI18next).init({
     lng: "zh-CN",
     fallbackLng: "en",
-    resources: { "zh-CN": { translation: mod.slidesTranslationsEn }, en: { translation: mod.slidesTranslationsEn } },
+    resources: { "zh-CN": { translation: { ...mod.slidesTranslationsEn, ...mod.slidesTranslationsZh } }, en: { translation: mod.slidesTranslationsEn } },
     interpolation: { escapeValue: false },
   });
 }

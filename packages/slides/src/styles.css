@@ -5,53 +5,411 @@
   width: 100%;
   height: 100%;
   min-height: 320px;
-  background: var(--cf-bg, #0f1013);
-  color: var(--cf-text, #e8eaee);
+  background: var(--pptx-background, #0f1013);
+  color: var(--pptx-foreground, #e8eaee);
   display: flex;
   flex-direction: column;
-}
-.cf-slides__toolbar {
-  align-items: center;
-  background: var(--cf-surface, #17181c);
-  border-bottom: 1px solid var(--cf-line, #2a2c33);
-  display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
-  padding: 6px 10px;
+  overflow: hidden;
 }
 .cf-slides__stage {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   position: relative;
+  display: flex;
+  flex-direction: column;
 }
-.cf-slides__stage > * {
-  height: 100%;
+.cf-slides__stage > *:first-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
 }
-.cf-slides__tool {
+.cf-slides__chrome-toolbar,
+.cf-slides__format-panel {
+  box-sizing: border-box;
+}
+
+/* 专业模式顶部返回条（精简/专业切换，Coffer 宿主的轻量入口） */
+.cf-slides__probar {
+  align-items: center;
+  background: var(--pptx-card, #17181c);
+  border-bottom: 1px solid var(--pptx-border, #2a2c33);
+  color: var(--pptx-foreground, #e8eaee);
+  display: flex;
+  flex: 0 0 auto;
+  font-size: 12px;
+  height: 34px;
+  padding: 0 10px;
+}
+.cf-slides__probar-label {
+  color: var(--pptx-muted-foreground, #949aa6);
+  font-size: 12px;
+}
+
+.cf-slides__probar-spacer {
+  flex: 1 1 auto;
+}
+
+.cf-slides__probar-btn {
   background: transparent;
-  border: 1px solid var(--cf-line, #2a2c33);
+  border: 1px solid var(--pptx-border, #2a2c33);
   border-radius: 6px;
-  color: var(--cf-text, #e8eaee);
+  color: inherit;
   cursor: pointer;
   font-size: 12px;
+  height: 24px;
   line-height: 1;
-  padding: 6px 10px;
+  padding: 0 9px;
 }
-.cf-slides__tool:hover {
-  background: var(--cf-hover, rgb(255 255 255 / 8%));
+
+.cf-slides__probar-btn:hover {
+  background: var(--pptx-accent, rgb(255 255 255 / 8%));
 }
-.cf-slides--loading,
-.cf-slides--error {
-  align-items: center;
-  display: flex;
-  font-size: 13px;
-  justify-content: center;
-  color: var(--cf-text-dim, #949aa6);
+
+/* 只读成员：不改动 vendor chrome，只在左上角显示只读标识 */
+.cf-slides__readonly-bar {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  z-index: 30;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: var(--pptx-card, #17181c);
+  color: var(--pptx-muted-foreground, #949aa6);
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
 }
+
 .cf-slides--loading,
 .cf-slides--error {
   display: grid;
   place-items: center;
   font-size: 13px;
   color: var(--cf-text-dim, #949aa6);
+  padding: 24px;
+}
+.cf-slides--error {
+  color: var(--cf-danger, #e5484d);
+}
+
+/* ── 工具栏/右栏表单基础控件（Eduhub SlidesToolbar 原用法） ── */
+.cf-sl-tip {
+  display: inline-flex;
+  align-items: center;
+}
+.cf-sl-dropdown-trigger {
+  display: inline-flex;
+  position: relative;
+}
+
+/* Coffer 深色主题下拉菜单（inline fixed，继承 --pptx-*） */
+.cf-sl-menu {
+  position: fixed;
+  z-index: 10000;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--pptx-border, rgba(255, 255, 255, 0.12));
+  background: var(--pptx-card, #1b1d22);
+  color: var(--pptx-foreground, #e8eaee);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+  font-size: 12px;
+  line-height: 1.2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cf-sl-menu-item {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: left;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.cf-sl-menu-item:hover:not(.is-disabled):not([disabled]) {
+  background: var(--pptx-accent, rgba(255, 255, 255, 0.08));
+}
+.cf-sl-menu-item.is-selected {
+  color: var(--pptx-primary, #4d80ff);
+}
+.cf-sl-menu-item.is-danger {
+  color: #f87171;
+}
+.cf-sl-menu-item[disabled],
+.cf-sl-menu-item.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cf-sl-menu-icon {
+  display: inline-flex;
+  width: 16px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.cf-sl-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cf-sl-menu-check {
+  margin-left: 8px;
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+.cf-sl-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--pptx-border, rgba(255, 255, 255, 0.1));
+  flex: 0 0 auto;
+}
+.cf-sl-menu-item--sub {
+  position: relative;
+  cursor: default;
+}
+.cf-sl-menu-arrow {
+  margin-left: 10px;
+  color: var(--pptx-muted-foreground, #949aa6);
+  flex: 0 0 auto;
+}
+.cf-sl-submenu {
+  display: none;
+  position: absolute;
+  left: calc(100% - 2px);
+  top: -5px;
+  min-width: 150px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--pptx-border, rgba(255, 255, 255, 0.12));
+  background: var(--pptx-card, #1b1d22);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+  flex-direction: column;
+  gap: 1px;
+  z-index: 10001;
+}
+.cf-sl-menu-item--sub:hover .cf-sl-submenu {
+  display: flex;
+}
+
+/* 背景面板弹层 */
+.cf-sl-popover {
+  position: fixed;
+  z-index: 10000;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: 70vh;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid var(--pptx-border, rgba(255, 255, 255, 0.12));
+  background: var(--pptx-card, #1b1d22);
+  color: var(--pptx-foreground, #e8eaee);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+  padding: 10px;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+.cf-sl-popover-trigger {
+  display: inline-flex;
+}
+
+/* 原生按钮/输入框 */
+.cf-sl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cf-sl-btn:hover:not(:disabled) {
+  background: var(--pptx-accent, rgba(255, 255, 255, 0.08));
+  border-color: var(--pptx-primary, #4d80ff);
+}
+.cf-sl-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cf-sl-btn--small {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.cf-sl-spinner {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: cf-sl-spin 0.7s linear infinite;
+}
+@keyframes cf-sl-spin {
+  to { transform: rotate(360deg); }
+}
+.cf-sl-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: var(--pptx-background, #0f1013);
+  color: inherit;
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+.cf-sl-input:focus {
+  border-color: var(--pptx-primary, #4d80ff);
+}
+.cf-sl-input--small {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+.cf-sl-input-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: var(--pptx-background, #0f1013);
+  color: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.cf-sl-input-number-prefix {
+  display: inline-flex;
+  align-items: center;
+  color: var(--pptx-muted-foreground, #949aa6);
+  flex: 0 0 auto;
+}
+.cf-sl-input-number input {
+  width: 42px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  padding: 0;
+}
+.cf-sl-select {
+  height: 24px;
+  padding: 0 22px 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: var(--pptx-background, #0f1013);
+  color: inherit;
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.cf-sl-select:focus {
+  border-color: var(--pptx-primary, #4d80ff);
+}
+
+/* 简化档顶部右侧「播放 / 专业模式」 */
+.cf-sl-top-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--pptx-border, #2a2c33);
+  background: transparent;
+  color: var(--pptx-foreground, #e8eaee);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cf-sl-top-action:hover {
+  background: var(--pptx-accent, rgba(255, 255, 255, 0.08));
+  border-color: var(--pptx-primary, #4d80ff);
+}
+.cf-sl-top-action--primary {
+  background: var(--cf-accent, #4d80ff);
+  border-color: transparent;
+  color: #fff;
+}
+.cf-sl-top-action--primary:hover {
+  background: #3b6ff0;
+  border-color: transparent;
+}
+
+/* toast 提示（悬于全屏） */
+.cf-sl-toasts {
+  position: fixed;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  z-index: 20000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.cf-sl-toast {
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: #262a33;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8eaee;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.cf-sl-toast--error {
+  border-color: rgba(229, 72, 77, 0.55);
+}
+.cf-sl-toast--success {
+  border-color: rgba(52, 199, 89, 0.5);
+}
+.cf-sl-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* 嵌入文档时只保留放映画布，不渲染编辑器 chrome（双保险） */
+.cf-slides--embedded .cf-slides__chrome-toolbar,
+.cf-slides--embedded .cf-slides__format-panel,
+.cf-slides--embedded .cf-slides__readonly-bar,
+.cf-slides--embedded .cf-slides__probar {
+  display: none !important;
+}
+
+/* 左侧「新建幻灯片」幽灵项：让 Dropdown 包裹层撑满缩略图宽度 */
+[data-kb-new-slide-tile] > .cf-sl-dropdown-trigger {
+  display: flex;
+  width: 100%;
+}
+[data-kb-new-slide-tile] > .cf-sl-dropdown-trigger > button {
+  width: 100%;
 }
