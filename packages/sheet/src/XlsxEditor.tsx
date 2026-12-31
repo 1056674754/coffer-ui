@@ -45,6 +45,41 @@ function uiIsDark(containerId: string): boolean {
   }
 }
 
+/** Coffer neutral dark palette for Univer (pure grayscale, no blue sash). */
+function neutralUniverTheme(base: any) {
+  return {
+    ...base,
+    primary: {
+      ...base.primary,
+      50: "#f7f7f7",
+      100: "#eeeeee",
+      200: "#e3e3e3",
+      300: "#d6d6d6",
+      400: "#c9c9c9",
+      500: "#bdbdbd",
+      600: "#b3b3b3",
+      700: "#8f8f8f",
+      800: "#616161",
+      900: "#333333",
+    },
+    gray: {
+      ...base.gray,
+      0: "#ffffff",
+      50: "#f7f7f7",
+      100: "#ededed",
+      200: "#dedede",
+      300: "#b3b3b3",
+      400: "#8f8f8f",
+      500: "#636363",
+      600: "#3d3d3d",
+      700: "#2b2b2b",
+      800: "#1f1f1f",
+      900: "#171717",
+      1000: "#000000",
+    },
+  };
+}
+
 export type XlsxEditorMutation = { id: string; params: Record<string, unknown> };
 
 export type XlsxEditorHandle = {
@@ -165,10 +200,11 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
           sheetBounds.set(id, { rows, cols });
         }
 
+        const neutralTheme = neutralUniverTheme(defaultTheme);
         const { univer, univerAPI } = createUniver({
           locale: LocaleType.ZH_CN,
           locales: { [LocaleType.ZH_CN]: UniverPresetLocale },
-          theme: defaultTheme,
+          theme: neutralTheme,
           presets: [
             UniverSheetsCorePresetMod.UniverSheetsCorePreset({
               container: containerId.current,
@@ -194,6 +230,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
           univerAPI.dispose();
           return;
         }
+        univerAPI.setTheme?.(neutralTheme);
         univerAPI.createWorkbook(snapshot as never);
         univerApiRef.current = univerAPI;
         try {

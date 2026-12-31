@@ -142,7 +142,7 @@ export class KbHocuspocusProvider extends HocuspocusProvider {
       options.onPresenceChange?.(others, total);
     };
     if (options.userName) {
-      this.setAwarenessField("user", { name: options.userName, color: options.userColor || "#4d80ff" });
+      this.setAwarenessField("user", { name: options.userName, color: options.userColor || "#a3a3a3" });
     }
     this.on("awarenessUpdate", this.presenceHandler);
     options.onPresenceChange?.([], 1);

@@ -31,7 +31,7 @@ test("tokens.css defines the Coffer dark palette", () => {
 });
 
 test("tokens match the Coffer shell values", () => {
-  assert.ok(css.includes("--cf-bg: #0f1013"));
-  assert.ok(css.includes("--cf-accent: #4d80ff"));
-  assert.ok(css.includes("--cf-text: #e8eaee"));
+  assert.ok(css.includes("--cf-bg: #111111"));
+  assert.ok(css.includes("--cf-accent: #e5e5e5"));
+  assert.ok(css.includes("--cf-text: #f0f0f0"));
 });

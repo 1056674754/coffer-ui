@@ -84,7 +84,33 @@ export function SlidesEditor(props: SlidesEditorProps) {
   /* 文档内嵌块用 chromeLayout="host"：只保留放映画布，不叠完整编辑器 chrome */
   const embedded = viewerChromeLayout === "host";
 
-  const viewerTheme = useMemo<ViewerTheme>(() => ({ colors: defaultThemeColors }), []);
+  const viewerTheme = useMemo<ViewerTheme>(
+    () => ({
+      colors: {
+        ...defaultThemeColors,
+        background: "#111111",
+        foreground: "#f0f0f0",
+        card: "#181818",
+        cardForeground: "#f0f0f0",
+        popover: "#1c1c1c",
+        popoverForeground: "#f0f0f0",
+        primary: "#e5e5e5",
+        primaryForeground: "#111111",
+        secondary: "#1f1f1f",
+        secondaryForeground: "#f0f0f0",
+        muted: "#242424",
+        mutedForeground: "#a3a3a3",
+        accent: "#262626",
+        accentForeground: "#f5f5f5",
+        destructive: "#e5484d",
+        destructiveForeground: "#ffffff",
+        border: "#2e2e2e",
+        input: "#2e2e2e",
+        ring: "#a3a3a3",
+      },
+    }),
+    [],
+  );
   const paneVars = useMemo(() => themeToCssVars(viewerTheme), [viewerTheme]);
 
   useEffect(() => {

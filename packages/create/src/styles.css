@@ -3,7 +3,7 @@
   position: relative;
   display: inline-block;
   font: 13px/1.4 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: var(--cf-text, #e8eaee);
+  color: var(--cf-text, #f0f0f0);
 }
 
 .cf-create__trigger {
@@ -14,13 +14,13 @@
   padding: 0 10px;
   border: 1px solid var(--cf-line-2, rgba(255, 255, 255, 0.11));
   border-radius: 6px;
-  background: var(--cf-bg-2, #131418);
+  background: var(--cf-bg-2, #181818);
   color: inherit;
   cursor: pointer;
 }
-.cf-create__trigger:hover { background: var(--cf-bg-3, #17181d); }
-.cf-create__plus { color: var(--cf-text-dim, #949aa6); }
-.cf-create__caret { color: var(--cf-text-faint, #6d7280); font-size: 10px; }
+.cf-create__trigger:hover { background: var(--cf-bg-3, #202020); }
+.cf-create__plus { color: var(--cf-text-dim, #a3a3a3); }
+.cf-create__caret { color: var(--cf-text-faint, #737373); font-size: 10px; }
 
 .cf-create__panel {
   position: absolute;
@@ -31,7 +31,7 @@
   padding: 6px;
   border: 1px solid var(--cf-line-2, rgba(255, 255, 255, 0.11));
   border-radius: 10px;
-  background: var(--cf-bg-3, #17181d);
+  background: var(--cf-bg-3, #202020);
   box-shadow: 0 16px 40px rgb(0 0 0 / 32%);
 }
 
@@ -51,13 +51,13 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--cf-text, #e8eaee);
+  color: var(--cf-text, #f0f0f0);
   text-align: left;
   cursor: pointer;
 }
 .cf-create__item:hover:not(:disabled) { background: rgb(255 255 255 / 6%); }
 .cf-create__item.is-soon,
-.cf-create__item:disabled { color: var(--cf-text-faint, #6d7280); cursor: default; }
+.cf-create__item:disabled { color: var(--cf-text-faint, #737373); cursor: default; }
 
 .cf-create__icon {
   width: 16px;
@@ -66,16 +66,16 @@
   background: rgb(255 255 255 / 10%);
   flex: none;
 }
-.cf-create__icon--doc { background: rgb(77 128 255 / 30%); }
-.cf-create__icon--sheet { background: rgb(45 170 110 / 30%); }
-.cf-create__icon--bitable { background: rgb(154 111 240 / 30%); }
-.cf-create__icon--slides { background: rgb(240 150 60 / 30%); }
+.cf-create__icon--doc,
+.cf-create__icon--sheet,
+.cf-create__icon--bitable,
+.cf-create__icon--slides { background: rgb(255 255 255 / 12%); }
 .cf-create__icon--folder { background: rgb(255 255 255 / 14%); }
 
 .cf-create__label { flex: 1; }
 .cf-create__soon {
   font-size: 11px;
-  color: var(--cf-text-faint, #6d7280);
+  color: var(--cf-text-faint, #737373);
   padding: 1px 6px;
   border-radius: 999px;
   background: rgb(255 255 255 / 5%);

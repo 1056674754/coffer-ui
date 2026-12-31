@@ -14,7 +14,7 @@ test("buildSlidesCollaboration strips token query from serverUrl and forwards to
   const saved = [];
   const collab = buildSlidesCollaboration(
     { wsUrl: "wss://coffer.example/ws/yjs/room-1?token=abc", roomId: "room-1", token: "abc", role: "owner" },
-    { userName: "宋", userColor: "#4d80ff", onWriteBack: (bytes) => { saved.push(bytes); } },
+    { userName: "宋", userColor: "#a3a3a3", onWriteBack: (bytes) => { saved.push(bytes); } },
   );
   assert.equal(collab.serverUrl, "wss://coffer.example/ws/yjs/room-1");
   assert.equal(collab.roomId, "room-1");

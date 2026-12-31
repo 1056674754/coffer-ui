@@ -10,27 +10,27 @@
   color-scheme: dark;
 
   /* Surfaces */
-  --cf-bg: #0f1013;
-  --cf-bg-2: #131418;
-  --cf-bg-3: #17181d;
-  --cf-surface-hover: rgba(255, 255, 255, 0.04);
-  --cf-surface-active: rgba(255, 255, 255, 0.08);
+  --cf-bg: #111111;
+  --cf-bg-2: #181818;
+  --cf-bg-3: #202020;
+  --cf-surface-hover: rgba(255, 255, 255, 0.05);
+  --cf-surface-active: rgba(255, 255, 255, 0.09);
 
   /* Lines */
-  --cf-line: rgba(255, 255, 255, 0.07);
-  --cf-line-2: rgba(255, 255, 255, 0.11);
+  --cf-line: rgba(255, 255, 255, 0.08);
+  --cf-line-2: rgba(255, 255, 255, 0.13);
 
   /* Text */
-  --cf-text: #e8eaee;
-  --cf-text-dim: #949aa6;
-  --cf-text-faint: #6d7280;
+  --cf-text: #f0f0f0;
+  --cf-text-dim: #a3a3a3;
+  --cf-text-faint: #737373;
 
-  /* Accent (Feishu-style blue) */
-  --cf-accent: #4d80ff;
-  --cf-accent-2: #6b97ff;
-  --cf-accent-soft: rgba(77, 128, 255, 0.16);
-  --cf-on-accent: #ffffff;
-  --cf-ai: #9a6ff0;
+  /* Accent (neutral monochrome) */
+  --cf-accent: #e5e5e5;
+  --cf-accent-2: #f5f5f5;
+  --cf-accent-soft: rgba(255, 255, 255, 0.1);
+  --cf-on-accent: #111111;
+  --cf-ai: #bdbdbd;
   --cf-danger: #e5484d;
 
   /* Radius */
@@ -51,7 +51,7 @@
   --cf-text-xl: 20px;
 
   /* Focus ring & elevation */
-  --cf-ring: 0 0 0 3px rgba(77, 128, 255, 0.2);
+  --cf-ring: 0 0 0 3px rgba(255, 255, 255, 0.18);
   --cf-shadow-1: 0 2px 8px rgba(0, 0, 0, 0.32);
   --cf-shadow-2: 0 10px 32px rgba(0, 0, 0, 0.45);
 }
@@ -72,7 +72,7 @@
 }
 
 .cf-ui ::selection {
-  background: rgba(77, 128, 255, 0.25);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .cf-ui ::-webkit-scrollbar {

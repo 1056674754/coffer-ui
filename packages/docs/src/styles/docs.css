@@ -1,19 +1,19 @@
 .docs-workspace {
-  --docs-bg: #181818;
-  --docs-panel: #252525;
-  --docs-panel-raised: #202020;
-  --docs-canvas: #181818;
-  --docs-line: #3a3a3a;
-  --docs-line-soft: #2d2d2d;
-  --docs-text: #f2f3f5;
-  --docs-muted: #b2b5bb;
-  --docs-faint: #92979f;
-  --docs-accent: #3370ff;
-  --docs-on-accent: #ffffff;
-  --docs-accent-soft: #21375f;
-  --docs-accent-text: #4d8cff;
+  --docs-bg: #111111;
+  --docs-panel: #1b1b1b;
+  --docs-panel-raised: #252525;
+  --docs-canvas: #111111;
+  --docs-line: #333333;
+  --docs-line-soft: #252525;
+  --docs-text: #f2f2f2;
+  --docs-muted: #b3b3b3;
+  --docs-faint: #8f8f8f;
+  --docs-accent: #e5e5e5;
+  --docs-on-accent: #111111;
+  --docs-accent-soft: #2a2a2a;
+  --docs-accent-text: #f0f0f0;
   --docs-danger: #f06b6b;
-  --docs-selection: rgb(51 112 255 / 32%);
+  --docs-selection: rgb(255 255 255 / 24%);
   --docs-shadow: 0 16px 40px rgb(0 0 0 / 28%);
   --docs-stroke: 1px;
   --docs-focus-stroke: 2px;
@@ -103,19 +103,21 @@
 
 .docs-workspace[data-theme="light"] {
   --docs-bg: #ffffff;
-  --docs-panel: #f7f7f8;
-  --docs-panel-raised: #eceef1;
+  --docs-panel: #f7f7f7;
+  --docs-panel-raised: #ededed;
   --docs-canvas: #ffffff;
-  --docs-line: #dcdee3;
-  --docs-line-soft: #eceef1;
-  --docs-text: #1f2329;
-  --docs-muted: #646a73;
-  --docs-faint: #626975;
-  --docs-accent-soft: #e8f1ff;
-  --docs-accent-text: #245bdb;
+  --docs-line: #d9d9d9;
+  --docs-line-soft: #ececec;
+  --docs-text: #1a1a1a;
+  --docs-muted: #666666;
+  --docs-faint: #6b6b6b;
+  --docs-accent: #1f1f1f;
+  --docs-on-accent: #ffffff;
+  --docs-accent-soft: #eeeeee;
+  --docs-accent-text: #1a1a1a;
   --docs-danger: #d83931;
-  --docs-selection: rgb(51 112 255 / 20%);
-  --docs-shadow: 0 16px 40px rgb(31 35 41 / 12%);
+  --docs-selection: rgb(0 0 0 / 16%);
+  --docs-shadow: 0 16px 40px rgb(0 0 0 / 12%);
 }
 
 .docs-workspace *,
@@ -451,10 +453,17 @@
   color: var(--docs-text);
 }
 
-.docs-header-action--share {
+.docs-workspace .docs-header-action--share {
   background: var(--docs-accent);
   border-color: var(--docs-accent);
   color: var(--docs-on-accent);
+}
+
+.docs-workspace .docs-header-action--share:hover,
+.docs-workspace .docs-header-action--share:focus-visible {
+  background: var(--docs-accent-text);
+  border-color: var(--docs-accent-text);
+  color: var(--docs-bg);
 }
 
 .docs-header-action:disabled,
