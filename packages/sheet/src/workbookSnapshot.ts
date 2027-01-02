@@ -1,5 +1,6 @@
 // 工作簿快照转换（纯数据，无 React/Univer 依赖）：主线程与 Worker 共用同一套解析逻辑。
-export type UniverCell = { v?: string | number | boolean; f?: string };
+import type { XlsxExtras } from "./xlsxFidelity.js";
+export type UniverCell = { v?: string | number | boolean; f?: string; s?: unknown; z?: string };
 export type UniverSheetData = {
   name?: string;
   rowCount?: number;
@@ -82,42 +83,115 @@ function XLSX_encodeCell(r: number, c: number) {
   return `${encodeCol(c)}${r + 1}`;
 }
 
-/** SheetJS workbook → Univer snapshot(值+公式;样式不在本批保真范围) */
-export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook): UniverWorkbookSnapshot {
+/** SheetJS workbook → Univer snapshot（值、公式与 xlsx 样式/列宽/行高/合并/冻结保真） */
+export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?: XlsxExtras): UniverWorkbookSnapshot {
   const sheets: Record<string, UniverSheetData> = {};
   const sheetOrder: string[] = [];
   book.SheetNames.forEach((name, index) => {
     const ws = book.Sheets[name];
+    const ex = extras?.sheets?.[name];
     const ref = ws?.["!ref"] || "A1";
     const range = XLSX_decodeRange(ref);
+    const loR = ex?.merges?.length ? Math.min(range.s.r, ...ex.merges.map((m) => m.startRow)) : range.s.r;
+    const loC = ex?.merges?.length ? Math.min(range.s.c, ...ex.merges.map((m) => m.startColumn)) : range.s.c;
+    let hiR = ex?.merges?.length ? Math.max(range.e.r, ...ex.merges.map((m) => m.endRow)) : range.e.r;
+    let hiC = ex?.merges?.length ? Math.max(range.e.c, ...ex.merges.map((m) => m.endColumn)) : range.e.c;
     const cellData: Record<number, Record<number, UniverCell>> = {};
-    for (let r = range.s.r; r <= range.e.r; r++) {
-      for (let c = range.s.c; c <= range.e.c; c++) {
+    for (let r = loR; r <= hiR; r++) {
+      for (let c = loC; c <= hiC; c++) {
         const addr = XLSX_encodeCell(r, c);
-        const cell = ws?.[addr] as { v?: string | number | boolean; f?: string } | undefined;
-        if (!cell || cell.v === undefined || String(addr).startsWith("!")) continue;
+        const cell = ws?.[addr] as { v?: string | number | boolean; f?: string; z?: string } | undefined;
+        // 公式格即使没有缓存值也必须保留：Univer 回写 xlsx 时只写 f，不保证带 v。
+        if (!cell || (cell.v === undefined && !cell.f) || String(addr).startsWith("!")) continue;
         const entry: UniverCell = {};
-        if (cell.f) entry.f = cell.f;
+        // Univer snapshot 的公式以 = 开头；SheetJS 的 f 字段不带 =，进出做一次转换。
+        if (cell.f) entry.f = cell.f.startsWith("=") ? cell.f : `=${cell.f}`;
         if (cell.v !== undefined) entry.v = cell.v;
+        const baseStyle = ex?.cellStyles?.[addr];
+        let style: Record<string, unknown> | undefined = baseStyle ? { ...baseStyle } : undefined;
+        // SheetJS 识别出的数字格式（日期、百分比、货币等）优先写入 Univer 样式，避免只显示原始序列值。
+        if (cell.z && cell.z !== "General") {
+          style = { ...(style || {}), n: { pattern: String(cell.z) } };
+        }
+        if (style && Object.keys(style).length) entry.s = style;
         if (Object.keys(entry).length) (cellData[r] ||= {})[c] = entry;
       }
     }
+    // 补回 SheetJS 丢弃的公式格（无缓存值的 <v/> 公式）并同步扩展边界。
+    for (const [addr, fc] of Object.entries(ex?.formulas || {})) {
+      const pos = decodeAddr(addr);
+      if (pos.r < 0 || pos.c < 0) continue;
+      const base = ex?.cellStyles?.[addr];
+      const existing = cellData[pos.r]?.[pos.c] || {};
+      if (existing.f) continue;
+      const entry: UniverCell = { ...existing, f: fc.f.startsWith("=") ? fc.f : `=${fc.f}` };
+      if (fc.v !== undefined && entry.v === undefined) entry.v = fc.v;
+      if (!entry.s && base) entry.s = { ...base };
+      (cellData[pos.r] ||= {})[pos.c] = entry;
+      hiR = Math.max(hiR, pos.r);
+      hiC = Math.max(hiC, pos.c);
+    }
     const id = `sheet-${index}`;
     sheetOrder.push(id);
+    const mergeData: Array<{ startRow: number; startColumn: number; endRow: number; endColumn: number }> = [];
+    if (ex?.merges?.length) mergeData.push(...ex.merges);
+    for (const m of (ws?.["!merges"] as Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> | undefined) || []) {
+      const item = { startRow: m.s.r, startColumn: m.s.c, endRow: m.e.r, endColumn: m.e.c };
+      if (!mergeData.some((x) => x.startRow === item.startRow && x.startColumn === item.startColumn && x.endRow === item.endRow && x.endColumn === item.endColumn)) mergeData.push(item);
+    }
+    const columnData: Record<number, { w?: number }> = {};
+    for (const c of Object.keys(ex?.columnData || {})) {
+      const w = ex!.columnData![Number(c)]?.w;
+      if (w) columnData[Number(c)] = { w };
+    }
+    const cols = ws?.["!cols"] as Array<{ wpx?: number; wch?: number } | undefined> | undefined;
+    (cols || []).forEach((col, c) => {
+      if (!col || columnData[c]) return;
+      if (col.wpx) columnData[c] = { w: Math.round(col.wpx) };
+      else if (col.wch) columnData[c] = { w: Math.round(col.wch * 7 + 5) };
+    });
+    const rowData: Record<number, { h?: number }> = {};
+    for (const r of Object.keys(ex?.rowData || {})) {
+      const h = ex!.rowData![Number(r)]?.h;
+      if (h) rowData[Number(r)] = { h };
+    }
+    const rows = ws?.["!rows"] as Array<{ hpx?: number; hpt?: number } | undefined> | undefined;
+    (rows || []).forEach((row, r) => {
+      if (!row || rowData[r]) return;
+      if (row.hpx) rowData[r] = { h: Math.round(row.hpx) };
+      else if (row.hpt) rowData[r] = { h: Math.round((row.hpt * 96) / 72) };
+    });
+    const defaults = sheetRenderDefaults();
+    const freeze = ex?.freeze && (ex.freeze.xSplit > 0 || ex.freeze.ySplit > 0) ? ex.freeze : defaults.freeze;
     sheets[id] = {
-      ...sheetRenderDefaults(),
+      ...defaults,
       id,
       name,
-      rowCount: Math.max(range.e.r + 2, SHEET_MAX_ROWS),
-      columnCount: Math.max(range.e.c + 2, SHEET_MAX_COLS),
+      freeze,
+      rowCount: Math.max(hiR + 2, ex?.rowCount ? ex.rowCount + 1 : 0, SHEET_MAX_ROWS),
+      columnCount: Math.max(hiC + 2, ex?.columnCount ? ex.columnCount + 1 : 0, SHEET_MAX_COLS),
       cellData,
+      mergeData,
+      columnData,
+      rowData,
+      showGridlines: ex?.showGridlines ?? defaults.showGridlines,
+      tabColor: ex?.tabColor ?? "",
     };
   });
   return { sheetOrder, sheets };
 }
 
 /** Univer snapshot → xlsx 字节(SheetJS 写出;Excel 打开时重算公式) */
-export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot): Promise<ArrayBuffer> {
+export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot, template?: ArrayBuffer | Uint8Array): Promise<ArrayBuffer> {
+  if (template) {
+    const { exportSnapshotWithTemplate } = await import("./xlsxFidelity.js");
+    const out = await exportSnapshotWithTemplate(snapshot, template);
+    if (out) return out;
+  }
+  return snapshotToXlsxBasic(snapshot);
+}
+
+async function snapshotToXlsxBasic(snapshot: UniverWorkbookSnapshot): Promise<ArrayBuffer> {
   const XLSX = await import("@e965/xlsx");
   const book = XLSX.utils.book_new();
   const order = snapshot.sheetOrder?.length ? snapshot.sheetOrder : Object.keys(snapshot.sheets);
@@ -125,7 +199,7 @@ export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot): Pro
     const sheet = snapshot.sheets[sheetId];
     if (!sheet) return;
     const rows: Array<Array<string | number | boolean | null>> = [];
-    const formulaCells: Array<{ r: number; c: number; f: string }> = [];
+    const formulaCells: Array<{ r: number; c: number; f: string; v?: string | number | boolean }> = [];
     const cellData = sheet.cellData || {};
     const rowIds = Object.keys(cellData).map(Number).sort((a, b) => a - b);
     const maxRow = rowIds.length ? rowIds[rowIds.length - 1] + 1 : 1;
@@ -138,8 +212,8 @@ export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot): Pro
         const cell = cellData[r][c];
         if (!cell) continue;
         if (cell.f) {
-          rows[r][c] = null;
-          formulaCells.push({ r, c, f: cell.f });
+          rows[r][c] = (cell.v ?? null) as string | number | boolean | null;
+          formulaCells.push({ r, c, f: cell.f, v: cell.v });
         } else {
           rows[r][c] = (cell.v ?? null) as string | number | boolean | null;
         }
@@ -152,7 +226,11 @@ export async function snapshotToXlsxBytes(snapshot: UniverWorkbookSnapshot): Pro
     const ws = XLSX.utils.aoa_to_sheet(rows);
     for (const fc of formulaCells) {
       const addr = XLSX_encodeCell(fc.r, fc.c);
-      ws[addr] = { ...(ws[addr] || { t: "n" }), f: fc.f };
+      const cached = fc.v;
+      const t = typeof cached === "number" ? "n" : typeof cached === "boolean" ? "b" : cached === undefined || cached === null ? "n" : "s";
+      const target: { t?: string; f?: string; v?: string | number | boolean } = { ...(ws[addr] || {}), t, f: fc.f.startsWith("=") ? fc.f.slice(1) : fc.f };
+      if (cached !== undefined && cached !== null) target.v = cached;
+      ws[addr] = target as never;
     }
     XLSX.utils.book_append_sheet(book, ws, sheet.name || `Sheet${index + 1}`);
   });

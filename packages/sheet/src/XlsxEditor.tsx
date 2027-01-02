@@ -24,8 +24,11 @@ import {
   workbookToSnapshot,
   type UniverSheetData,
   type UniverWorkbookSnapshot,
-} from "./workbookSnapshot";
-export { workbookToSnapshot, snapshotToXlsxBytes } from "./workbookSnapshot";
+} from "./workbookSnapshot.js";
+import { parseXlsxExtras } from "./xlsxFidelity.js";
+import { parseXlsxCharts, type XlsxChartDef } from "./xlsxChartParser.js";
+import { SheetChartLayer } from "./SheetChartLayer.js";
+export { workbookToSnapshot, snapshotToXlsxBytes } from "./workbookSnapshot.js";
 
 const CONTAINER_PREFIX = "docs-univer-xlsx-";
 let containerSeq = 0;
@@ -43,6 +46,109 @@ function uiIsDark(containerId: string): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * 保存前把公式计算结果补进 snapshot 的缓存值 v。
+ * Univer 的 workbook.save() 里公式格只有 f、没有 v；直接回写 xlsx 会得到只有 <f> 的公式格，
+ * 再次打开时公式列显示为空。保存前用单元格有效值补齐 v，保证公式和结果都能落盘并原样恢复。
+ */
+function fillFormulaCacheValues(snapshot: UniverWorkbookSnapshot, workbook: any): void {
+  for (const sid of snapshot.sheetOrder ?? Object.keys(snapshot.sheets)) {
+    const sheet = snapshot.sheets[sid];
+    if (!sheet?.cellData) continue;
+    let fSheet: any = null;
+    try {
+      fSheet = workbook?.getSheetByName?.(sheet.name);
+    } catch {
+      /* noop */
+    }
+    if (!fSheet?.getRange) continue;
+    // 先按行收集缺失缓存值的公式格：大表（如 20 万行公式列）逐格 getRange/getValue
+    // 会触发几十万次 facade 调用与临时对象分配，是保存慢和堆峰值的主要来源之一。
+    // 按行块批量 getValues，把调用次数从 20 万降到百次级，同时单块只分配几千个值。
+    const pendingRows = new Map<number, number[]>();
+    for (const rKey of Object.keys(sheet.cellData)) {
+      const r = Number(rKey);
+      const row = sheet.cellData[r];
+      if (!row) continue;
+      for (const cKey of Object.keys(row)) {
+        const cell = row[Number(cKey)];
+        if (!cell?.f || (cell.v !== undefined && cell.v !== null)) continue;
+        let cols = pendingRows.get(r);
+        if (!cols) {
+          cols = [];
+          pendingRows.set(r, cols);
+        }
+        cols.push(Number(cKey));
+      }
+    }
+    if (!pendingRows.size) continue;
+    const rows = Array.from(pendingRows.keys()).sort((a, b) => a - b);
+    const MAX_CHUNK_SPAN = 2048;
+    const MAX_CHUNK_AREA = 200000;
+    const applyValue = (cell: any, value: unknown) => {
+      if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") cell.v = value;
+    };
+    let i = 0;
+    while (i < rows.length) {
+      const startRow = rows[i];
+      const chunkRows: number[] = [];
+      let minCol = Infinity;
+      let maxCol = -1;
+      while (i < rows.length && rows[i] - startRow < MAX_CHUNK_SPAN) {
+        const r = rows[i];
+        const cols = pendingRows.get(r)!;
+        for (const c of cols) {
+          if (c < minCol) minCol = c;
+          if (c > maxCol) maxCol = c;
+        }
+        chunkRows.push(r);
+        i += 1;
+      }
+      const endRow = chunkRows[chunkRows.length - 1];
+      const rowSpan = endRow - startRow + 1;
+      const colSpan = maxCol - minCol + 1;
+      if (rowSpan > 0 && colSpan > 0 && rowSpan * colSpan <= MAX_CHUNK_AREA) {
+        try {
+          const matrix = fSheet.getRange(startRow, minCol, rowSpan, colSpan).getValues?.();
+          if (Array.isArray(matrix)) {
+            for (const r of chunkRows) {
+              const rowVals = matrix[r - startRow];
+              if (!Array.isArray(rowVals)) continue;
+              for (const c of pendingRows.get(r)!) {
+                const cell = sheet.cellData[r]?.[c];
+                if (cell) applyValue(cell, rowVals[c - minCol]);
+              }
+            }
+            continue;
+          }
+        } catch {
+          /* 批量读取失败则退化为逐格读取 */
+        }
+      }
+      // 列跨度过大/批量读取失败：逐格兜底，保持原有语义
+      for (const r of chunkRows) {
+        for (const c of pendingRows.get(r)!) {
+          const cell = sheet.cellData[r]?.[c];
+          if (!cell) continue;
+          try {
+            applyValue(cell, fSheet.getRange(r, c).getValue?.());
+          } catch {
+            /* 取不到计算结果时保留公式，不阻断保存 */
+          }
+        }
+      }
+    }
+  }
+}
+
+/** 保存导出：流式生成 sheet XML + 原生 deflate 重写 zip，按块让出主线程；不可用时由内部回退 JSZip。 */
+async function serializeXlsxSnapshot(
+  snapshot: UniverWorkbookSnapshot,
+  template: ArrayBuffer | Uint8Array | undefined,
+): Promise<ArrayBuffer> {
+  return snapshotToXlsxBytes(snapshot, template);
 }
 
 /** Coffer neutral dark palette for Univer (pure grayscale, no blue sash). */
@@ -141,17 +247,30 @@ async function parseXlsxSnapshot(bytes: Uint8Array): Promise<UniverWorkbookSnaps
     }
   }
   const XLSX = await import("@e965/xlsx");
-  return workbookToSnapshot(XLSX.read(bytes, { type: "array" }));
+  const book = XLSX.read(bytes, { type: "array" });
+  const extras = await parseXlsxExtras(bytes);
+  return workbookToSnapshot(book, extras);
 }
 
 export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, readOnly = false, className, workbookTools = false }: XlsxEditorProps) {
   const containerId = useRef(`${CONTAINER_PREFIX}${Date.now()}_${containerSeq++}`);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const templateBytesRef = useRef<Uint8Array | null | undefined>(undefined);
+  templateBytesRef.current = initialBytes;
   const univerApiRef = useRef<any>(null);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState("");
+  const [charts, setCharts] = useState<XlsxChartDef[]>([]);
+  const [chartApi, setChartApi] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState("");
+  const [chartRevision, setChartRevision] = useState(0);
+  const chartRevisionRef = useRef(0);
+  const bumpChartRevisionRef = useRef<(() => void) | undefined>(undefined);
+  bumpChartRevisionRef.current = () => {
+    chartRevisionRef.current += 1;
+    setChartRevision(chartRevisionRef.current);
+  };
   const savingRef = useRef(false);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
@@ -177,14 +296,19 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         const UniverPresetLocale = (await import("@univerjs/preset-sheets-core/locales/zh-CN")).default;
         if (disposed) return;
 
-        const snapshot = initialBytes
-          ? await parseXlsxSnapshot(initialBytes)
-          : {
-              sheetOrder: ["sheet-0"],
-              sheets: {
-                "sheet-0": { ...sheetRenderDefaults(), id: "sheet-0", name: "Sheet1", rowCount: SHEET_MAX_ROWS, columnCount: SHEET_MAX_COLS, cellData: {} },
+        const [snapshot, chartDefs] = initialBytes
+          ? await Promise.all([parseXlsxSnapshot(initialBytes), parseXlsxCharts(initialBytes)])
+          : [
+              {
+                sheetOrder: ["sheet-0"],
+                sheets: {
+                  "sheet-0": { ...sheetRenderDefaults(), id: "sheet-0", name: "Sheet1", rowCount: SHEET_MAX_ROWS, columnCount: SHEET_MAX_COLS, cellData: {} },
+                },
               },
-            };
+              [] as XlsxChartDef[],
+            ];
+        if (disposed) return;
+        setCharts(chartDefs);
         const sheetBounds = new Map<string, { rows: number; cols: number }>();
         for (const [id, sheet] of Object.entries(snapshot.sheets)) {
           let rows = 0;
@@ -234,6 +358,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         univerAPI.setTheme?.(neutralTheme);
         univerAPI.createWorkbook(snapshot as never);
         univerApiRef.current = univerAPI;
+        setChartApi(univerAPI);
         try {
           univerAPI.getActiveWorkbook?.()?.setEditable?.(!readOnlyRef.current);
         } catch {
@@ -399,6 +524,8 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
               onLocalMutationsRef.current?.([{ id: info.id, params: info.params }]);
               // 只有真正的工作簿内容 mutation 才触发自动保存；滚动/选区/悬停等视图命令不落盘。
               scheduleAutoSaveRef.current?.();
+              // 内容变化才推进图表版本：图表浮层据此只重建可见图表的模型，不再 160ms 全量重建。
+              if (!disposed) bumpChartRevisionRef.current?.();
             });
           }
         } catch {
@@ -438,7 +565,8 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
       const workbook = apiRef.getActiveWorkbook?.();
       const snapshot = workbook?.save?.() as UniverWorkbookSnapshot | undefined;
       if (!snapshot) throw new Error("表格尚未就绪");
-      const bytes = await snapshotToXlsxBytes(snapshot);
+      fillFormulaCacheValues(snapshot, workbook);
+      const bytes = await serializeXlsxSnapshot(snapshot, templateBytesRef.current ?? undefined);
       await onSaveRef.current(bytes);
       // 手动 Ctrl+S 才提示(自动保存静默);文案告诉用户本来就自动存
       if (manual) setSaveNote("已自动保存，无需手动保存");
@@ -531,7 +659,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
       toXlsxBytes: async () => {
         const workbook = univerApiRef.current?.getActiveWorkbook?.();
         const snapshot = workbook?.save?.() as UniverWorkbookSnapshot | undefined;
-        return snapshot ? snapshotToXlsxBytes(snapshot) : null;
+        return snapshot ? serializeXlsxSnapshot(snapshot, templateBytesRef.current ?? undefined) : null;
       },
       addSheet: (name) => {
         const wb = univerApiRef.current?.getActiveWorkbook?.();
@@ -548,6 +676,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
           const sheet = wb.insertSheet(next);
           if (sheet?.activate) sheet.activate();
           scheduleAutoSaveRef.current?.();
+          bumpChartRevisionRef.current?.();
           return next;
         } catch {
           return null;
@@ -567,6 +696,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         try {
           target.setName(next);
           scheduleAutoSaveRef.current?.();
+          bumpChartRevisionRef.current?.();
           return null;
         } catch (err) {
           return err instanceof Error ? err.message : "重命名失败";
@@ -582,6 +712,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         try {
           wb.deleteSheet(target);
           scheduleAutoSaveRef.current?.();
+          bumpChartRevisionRef.current?.();
           return null;
         } catch (err) {
           return err instanceof Error ? err.message : "删除工作表失败";
@@ -602,6 +733,7 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
             /* 单个 mutation 不兼容不阻塞后续 */
           }
         }
+        bumpChartRevisionRef.current?.();
       },
     });
   }, [onReady]);
@@ -630,6 +762,9 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
         ref={containerRef}
         style={{ visibility: booting || bootError ? "hidden" : "visible" }}
       />
+      {!booting && !bootError && charts.length > 0 && chartApi ? (
+        <SheetChartLayer charts={charts} univerAPI={chartApi} containerRef={containerRef} ready={!booting && !bootError} revision={chartRevision} />
+      ) : null}
       </div>
     </div>
   );

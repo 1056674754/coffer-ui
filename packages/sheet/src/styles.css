@@ -65,3 +65,62 @@
   font-size: 11px;
   color: var(--cf-text-dim, #a3a3a3);
 }
+
+/* xlsx 原生图表只读浮层（VChart + Coffer 主题层）：裁剪到 grid 视口内，随单元格滚动/缩放 */
+.cf-xlsx__charts {
+  position: absolute;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cf-xlsx__chart-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 8px;
+  border: 1px solid transparent;
+  overflow: hidden;
+  pointer-events: auto;
+  user-select: none;
+  font-family: var(--cf-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+}
+.cf-xlsx__chart-head {
+  flex: 0 0 auto;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+  min-width: 0;
+}
+.cf-xlsx__chart-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cf-xlsx__chart-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+.cf-xlsx__chart-body canvas {
+  display: block;
+}
+.cf-xlsx__chart-empty {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
