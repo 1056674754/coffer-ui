@@ -364,6 +364,9 @@ importers:
       '@univerjs/presets':
         specifier: ^1.0.2
         version: 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-conditional-formatting':
+        specifier: 1.7.0
+        version: 1.7.0(react@18.3.1)(rxjs@7.8.2)
       '@visactor/vchart':
         specifier: 2.2.3
         version: 2.2.3
@@ -1319,6 +1322,11 @@ packages:
 
   '@univerjs/rpc@1.7.0':
     resolution: {integrity: sha512-dZwXK0HFW/qtMdwmuEO6IjLplnIloYEQ9R4RcfDrs8zqqt3KeJT1KR4AkpQyw2IdeKF6xFhr4mUrsUW54mErYw==}
+    peerDependencies:
+      rxjs: '>=7.0.0'
+
+  '@univerjs/sheets-conditional-formatting@1.7.0':
+    resolution: {integrity: sha512-VFPsvdgWP/RRAsaXhUOaB6Q6+Y4uxYz4HosCwPNMdh/bc08k0rQf3C86XntdTsW5KtGDvPRVt7dG+dpja2RWhg==}
     peerDependencies:
       rxjs: '>=7.0.0'
 
@@ -3428,6 +3436,18 @@ snapshots:
   '@univerjs/rpc@1.7.0(react@18.3.1)(rxjs@7.8.2)':
     dependencies:
       '@univerjs/core': 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
+  '@univerjs/sheets-conditional-formatting@1.7.0(react@18.3.1)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs/core': 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      '@univerjs/engine-formula': 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      '@univerjs/icons-svg': 1.53.0
+      '@univerjs/sheets': 1.7.0(react@18.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-formula': 1.7.0(react@18.3.1)(rxjs@7.8.2)
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react

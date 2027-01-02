@@ -288,10 +288,11 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
       setBooting(true);
       setBootError("");
       try {
-        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, { IRenderManagerService }] = await Promise.all([
+        const [{ createUniver, defaultTheme, LocaleType }, UniverSheetsCorePresetMod, { IRenderManagerService }, UniverConditionalFormattingMod] = await Promise.all([
           import("@univerjs/presets"),
           import("@univerjs/preset-sheets-core"),
           import("@univerjs/engine-render"),
+          import("@univerjs/sheets-conditional-formatting"),
         ]);
         const UniverPresetLocale = (await import("@univerjs/preset-sheets-core/locales/zh-CN")).default;
         if (disposed) return;
@@ -350,6 +351,9 @@ export function XlsxEditor({ initialBytes, onSave, onLocalMutations, onReady, re
           locales: { [LocaleType.ZH_CN]: UniverPresetLocale },
           theme: neutralTheme,
           presets: [UniverSheetsCorePresetMod.UniverSheetsCorePreset(presetOptions)],
+          // 条件格式只接核心渲染插件（Apache-2.0 官方开源），不接 -ui 规则管理面板：
+          // 首版边界是「按原规则渲染 + 改数重算 + 保存保留原 XML」，不开放编辑。
+          plugins: [UniverConditionalFormattingMod.UniverSheetsConditionalFormattingPlugin],
         });
         if (disposed) {
           univerAPI.dispose();

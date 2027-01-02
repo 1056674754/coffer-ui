@@ -30,6 +30,7 @@
     "@univerjs/engine-render": "1.7.0",
     "@univerjs/preset-sheets-core": "^1.0.2",
     "@univerjs/presets": "^1.0.2",
+    "@univerjs/sheets-conditional-formatting": "1.7.0",
     "@visactor/vchart": "2.2.3",
     "fast-xml-parser": "^5.10.1",
     "jszip": "^3.10.1"

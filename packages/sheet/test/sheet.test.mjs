@@ -83,10 +83,10 @@ test("formula cells survive snapshot → xlsx → snapshot roundtrip with cached
   XLSX.utils.book_append_sheet(source, ws, "Sheet1");
 
   const first = workbookToSnapshot(source);
-  assert.deepEqual(first.sheets["sheet-0"].cellData[0][2], { f: "=A1+B1", v: 5 });
+  assert.deepEqual(first.sheets["sheet-0"].cellData[0][2], { f: "=A1+B1", t: 2, v: 5 });
 
   const bytes = await snapshotToXlsxBytes(first);
   const second = workbookToSnapshot(XLSX.read(Buffer.from(bytes), { type: "buffer" }));
-  assert.deepEqual(second.sheets["sheet-0"].cellData[0][2], { f: "=A1+B1", v: 5 });
+  assert.deepEqual(second.sheets["sheet-0"].cellData[0][2], { f: "=A1+B1", t: 2, v: 5 });
 });
 

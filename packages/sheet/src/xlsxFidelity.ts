@@ -3,6 +3,7 @@
 import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
 import type { UniverWorkbookSnapshot } from "./workbookSnapshot.js";
+import { parseXlsxConditionalFormatting, parseXlsxDxfs, type XlsxCfRule } from "./xlsxConditionalFormatting.js";
 
 export type XlsxCellStyle = {
   ff?: string;
@@ -32,6 +33,8 @@ export type XlsxSheetExtras = {
   rowCount?: number;
   columnCount?: number;
   conditionalFormattingCount?: number;
+  conditionalFormatting?: XlsxCfRule[];
+  conditionalFormattingWarnings?: string[];
   chartCount?: number;
   /** 原始 XML 里的公式单元格（含无缓存值的公式），SheetJS 可能整格丢弃。 */
   formulas?: Record<string, { f: string; v?: string | number | boolean }>;
@@ -156,12 +159,13 @@ function borderSide(side: any) {
 type ParsedStyles = {
   styleObjects: Array<XlsxCellStyle | undefined>;
   raw: any;
+  dxfs: Array<Record<string, any>>;
   counts: { numFmts: number; fonts: number; fills: number; borders: number; cellXfs: number };
 };
 
 function parseStyles(styleSheet: any): ParsedStyles {
   const styleObjects: Array<XlsxCellStyle | undefined> = [];
-  if (!styleSheet) return { styleObjects, raw: {}, counts: { numFmts: 0, fonts: 0, fills: 0, borders: 0, cellXfs: 0 } };
+  if (!styleSheet) return { styleObjects, raw: {}, dxfs: [], counts: { numFmts: 0, fonts: 0, fills: 0, borders: 0, cellXfs: 0 } };
   const numFmtMap: Record<string, string> = {};
   const numFmtsRaw = asArray(styleSheet.numFmts?.numFmt);
   for (const nf of numFmtsRaw) {
@@ -241,6 +245,7 @@ function parseStyles(styleSheet: any): ParsedStyles {
   return {
     styleObjects,
     raw: styleSheet,
+    dxfs: parseXlsxDxfs(styleSheet.dxfs?.dxf),
     counts: {
       numFmts: numFmtsRaw.length,
       fonts: fonts.length,
@@ -295,9 +300,16 @@ export async function parseXlsxExtras(input: ArrayBuffer | Uint8Array): Promise<
         const xml = await sheetFile.async("string");
         // 单元格样式索引
         const cellStyles: Record<string, XlsxCellStyle> = {};
+        let maxDataRow = -1;
+        let maxDataCol = -1;
         const cellTags = xml.match(/<c\b[^>]*>/g) || [];
         for (const tag of cellTags) {
           const ref = attr(tag, "r");
+          const pos = ref ? parseRef(ref) : null;
+          if (pos) {
+            maxDataRow = Math.max(maxDataRow, pos.r);
+            maxDataCol = Math.max(maxDataCol, pos.c);
+          }
           const s = attr(tag, "s");
           if (!ref || s === undefined) continue;
           const st = parsedStyles.styleObjects[Number(s)];
@@ -405,6 +417,14 @@ export async function parseXlsxExtras(input: ArrayBuffer | Uint8Array): Promise<
             extra.rowCount = Number(pb[2]);
             extra.columnCount = [...pb[1].toUpperCase()].reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0);
           }
+        }
+        if (cfCount) {
+          const cf = parseXlsxConditionalFormatting(xml, parsedStyles.dxfs, {
+            maxRows: Math.max(1, maxDataRow + 1, extra.rowCount || 0),
+            maxCols: Math.max(1, maxDataCol + 1, extra.columnCount || 0),
+          });
+          if (cf.rules.length) extra.conditionalFormatting = cf.rules;
+          if (cf.warnings.length) extra.conditionalFormattingWarnings = cf.warnings;
         }
       }
       out.sheets![name] = extra;
@@ -1157,7 +1177,7 @@ async function exportViaTemplate(snapshot: UniverWorkbookSnapshot, template: Arr
 }
 
 function styleRegistryFromXml(xml: string): ParsedStyles {
-  if (!xml) return { styleObjects: [], raw: {}, counts: { numFmts: 0, fonts: 0, fills: 0, borders: 0, cellXfs: 0 } };
+  if (!xml) return { styleObjects: [], raw: {}, dxfs: [], counts: { numFmts: 0, fonts: 0, fills: 0, borders: 0, cellXfs: 0 } };
   const parsed = parser.parse(xml)?.styleSheet;
   return parseStyles(parsed);
 }

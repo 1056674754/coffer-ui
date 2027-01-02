@@ -1,6 +1,14 @@
 // 工作簿快照转换（纯数据，无 React/Univer 依赖）：主线程与 Worker 共用同一套解析逻辑。
 import type { XlsxExtras } from "./xlsxFidelity.js";
-export type UniverCell = { v?: string | number | boolean; f?: string; s?: unknown; z?: string };
+import { SHEET_CONDITIONAL_FORMATTING_PLUGIN } from "./xlsxConditionalFormatting.js";
+export type UniverCell = { v?: string | number | boolean; t?: number; f?: string; s?: unknown; z?: string };
+
+/** SheetJS 单元格值 → Univer CellValueType（STRING=1、NUMBER=2、BOOLEAN=3）。 */
+function inferCellType(value: string | number | boolean): number {
+  if (typeof value === "number") return 2;
+  if (typeof value === "boolean") return 3;
+  return 1;
+}
 export type UniverSheetData = {
   name?: string;
   rowCount?: number;
@@ -50,10 +58,12 @@ export function sheetRenderDefaults(): Omit<UniverSheetData, "name" | "rowCount"
     rightToLeft: 0,
   };
 }
+export type UniverWorkbookResource = { id?: string; name: string; data: string };
 export type UniverWorkbookSnapshot = {
   id?: string;
   sheetOrder?: string[];
   sheets: Record<string, UniverSheetData>;
+  resources?: UniverWorkbookResource[];
 };
 
 export const SHEET_MAX_ROWS = 1_048_576;
@@ -87,6 +97,7 @@ function XLSX_encodeCell(r: number, c: number) {
 export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?: XlsxExtras): UniverWorkbookSnapshot {
   const sheets: Record<string, UniverSheetData> = {};
   const sheetOrder: string[] = [];
+  const cfBySheet: Record<string, any[]> = {};
   book.SheetNames.forEach((name, index) => {
     const ws = book.Sheets[name];
     const ex = extras?.sheets?.[name];
@@ -107,6 +118,9 @@ export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?:
         // Univer snapshot 的公式以 = 开头；SheetJS 的 f 字段不带 =，进出做一次转换。
         if (cell.f) entry.f = cell.f.startsWith("=") ? cell.f : `=${cell.f}`;
         if (cell.v !== undefined) entry.v = cell.v;
+        // 条件格式（数据条/色阶/图标集）按单元格类型读取数值；公式格先给数值占位，计算完成后再由引擎按结果覆盖。
+        if (entry.v !== undefined) entry.t = inferCellType(entry.v);
+        else if (entry.f) entry.t = 2;
         const baseStyle = ex?.cellStyles?.[addr];
         let style: Record<string, unknown> | undefined = baseStyle ? { ...baseStyle } : undefined;
         // SheetJS 识别出的数字格式（日期、百分比、货币等）优先写入 Univer 样式，避免只显示原始序列值。
@@ -125,7 +139,12 @@ export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?:
       const existing = cellData[pos.r]?.[pos.c] || {};
       if (existing.f) continue;
       const entry: UniverCell = { ...existing, f: fc.f.startsWith("=") ? fc.f : `=${fc.f}` };
-      if (fc.v !== undefined && entry.v === undefined) entry.v = fc.v;
+      if (fc.v !== undefined && entry.v === undefined) {
+        entry.v = fc.v;
+        entry.t = inferCellType(fc.v);
+      } else if (entry.t === undefined) {
+        entry.t = 2;
+      }
       if (!entry.s && base) entry.s = { ...base };
       (cellData[pos.r] ||= {})[pos.c] = entry;
       hiR = Math.max(hiR, pos.r);
@@ -133,6 +152,7 @@ export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?:
     }
     const id = `sheet-${index}`;
     sheetOrder.push(id);
+    if (ex?.conditionalFormatting?.length) cfBySheet[id] = ex.conditionalFormatting;
     const mergeData: Array<{ startRow: number; startColumn: number; endRow: number; endColumn: number }> = [];
     if (ex?.merges?.length) mergeData.push(...ex.merges);
     for (const m of (ws?.["!merges"] as Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> | undefined) || []) {
@@ -178,7 +198,13 @@ export function workbookToSnapshot(book: import("@e965/xlsx").WorkBook, extras?:
       tabColor: ex?.tabColor ?? "",
     };
   });
-  return { sheetOrder, sheets };
+  const snapshot: UniverWorkbookSnapshot = { sheetOrder, sheets };
+  if (Object.keys(cfBySheet).length) {
+    snapshot.resources = [
+      { name: SHEET_CONDITIONAL_FORMATTING_PLUGIN, data: JSON.stringify(cfBySheet) },
+    ];
+  }
+  return snapshot;
 }
 
 /** Univer snapshot → xlsx 字节(SheetJS 写出;Excel 打开时重算公式) */
